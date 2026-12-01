@@ -8,7 +8,7 @@ import { createModelRouting } from './model-routing.js';
 import { normalizeEntry, ensureFeedbackLibrary, composedFeedback, rebindCharacter } from './feedback-library.js';
 import { createBackgroundScheduler, disposeBackgroundDelays } from './background-scheduler.js';
 import { mvuBusy, mvuFeedback, prepareMvu, resetMvuFeedback, finishMvu, syncMvuChat, waitMvuWindow } from './mvu-compat.js';
-import { acuBusy, suppressAcuFirstPass, releaseAcuLease, subscribeAcuActivity, triggerAcuFallbackUpdate } from './acu-compat.js';
+import { acuBusy, releaseAcuLease, subscribeAcuActivity } from './acu-compat.js';
 import { canRewriteInplace, prepareInplace, generateInplace, commitInplace, restoreInplace,
     recoverInplace, ownsInplace, updateInplacePrompts, clearInplacePrompts, getInplaceReply, rememberStoppedInplace } from './inplace-rewrite.js';
 import { REVISION, TEMP, remember, collapse, restore, recover, markStaging, liveReply, showStaging, versionLink, jumpVersion, ownsTail, rememberStoppedFallback } from './revisions.js';
@@ -335,12 +335,11 @@ function syncAcuState() {
     if (!running && !pending) releaseAcuLease(settings(), saveSettings);
 }
 
-function clearPending({ keepAcuLease = false } = {}) {
+function clearPending() {
     scheduler?.cancel();
     cycle?.notice?.finish(false);
     if (cycle) cycle.notice = null;
     pending = null;
-    if (!keepAcuLease && !running) releaseAcuLease(settings(), saveSettings);
 }
 
 const beginNotice = () => globalThis[Symbol.for('st.generation-notifications.sequence.v1')]?.begin?.() ?? null;
@@ -554,8 +553,8 @@ async function rewrite(attempt, automatic = true, notice = null) {
 【本轮即时修改意见（最高优先级）】
 ${quickText}`)
         : baseFeedback;
-    if (!feedback) { releaseAcuLease(settings(), saveSettings); notice?.finish(false); setStatus('当前没有生效的修改意见，请启用条目或填写即时意见'); ui?.openLibrary(); return; }
-    if (!matches(attempt, ctx) || !isIdle(ctx) || composerBusy()) { releaseAcuLease(settings(), saveSettings); notice?.finish(false); return; }
+    if (!feedback) { notice?.finish(false); setStatus('当前没有生效的修改意见，请启用条目或填写即时意见'); ui?.openLibrary(); return; }
+    if (!matches(attempt, ctx) || !isIdle(ctx) || composerBusy()) { notice?.finish(false); return; }
     const now = Date.now();
     const firstStarted = Date.parse(attempt.message.gen_started);
     const job = { id: `rewrite-${now.toString(36)}-${Math.random().toString(36).slice(2)}`,
@@ -565,15 +564,12 @@ ${quickText}`)
         timing: { startedAt: automatic && Number.isFinite(firstStarted) ? Math.min(firstStarted, now) : now, rewriteStartedAt: now } };
     running = job;
     setStatus('正在准备重写');
-    let fallbackAcuSuppressed = false;
     try {
         prepareMvu(job);
         const instruction = feedback + (job.mvu?.active ? mvuFeedback : '');
         if (canRewriteInplace()) {
             await prepareInplace(job, instruction);
         } else {
-            fallbackAcuSuppressed = Boolean(settings().acuLease?.autoUpdateEnabled)
-                || suppressAcuFirstPass(settings(), saveSettings);
             const { message, index } = appendFeedback(ctx, instruction, job);
             job.feedback = message;
             resetMvuFeedback(job);
@@ -594,14 +590,6 @@ ${quickText}`)
             setStatus('等待 MVU 解析窗口');
             await waitMvuWindow(mvuReadyAt, () => sameJob(job) && (job.inplace ? ownsInplace(job) : getContext().chat.at(-1) === job.feedback));
             if (composerBusy()) throw new Error('输入框中出现了新草稿或附件，本次重写已停止');
-        }
-        if (job.inplace && settings().acuLease) {
-            // Drain any macrotask receiver queued by ACU for the first draft before
-            // restoring autoUpdateEnabled for the second-pass native swipe.
-            await new Promise(resolve => setTimeout(resolve, 0));
-            if (!sameJob(job) || !ownsInplace(job)) throw new Error('重写已取消或聊天已变化');
-            if (composerBusy()) throw new Error('输入框中出现了新草稿或附件，本次重写已停止');
-            releaseAcuLease(settings(), saveSettings);
         }
         // Keep the native event/tool pipeline. CC uses the real swipe handler;
         // older/non-CC installations retain the ordinary-turn fallback.
@@ -625,20 +613,8 @@ ${quickText}`)
         await finishMvu(job, last, () => sameJob(job) && (job.inplace ? ownsInplace(job)
             : job.stopRequested ? ownsTail(job) : getContext().chat.at(-1) === last));
         job.timing.finishedAt ??= Date.now();
-        if (job.inplace) {
-            const committed = await commitInplace(job, last);
-            if (committed?.collapsedTail && !job.stopRequested) {
-                void triggerAcuFallbackUpdate();
-            }
-        } else {
-            await collapse(job, last);
-            await new Promise(resolve => setTimeout(resolve, 0));
-            const released = releaseAcuLease(settings(), saveSettings);
-            if (!job.stopRequested && (fallbackAcuSuppressed || released.restoredAutoUpdate)
-                && installed && chatKey() === job.key) {
-                void triggerAcuFallbackUpdate();
-            }
-        }
+        if (job.inplace) await commitInplace(job, last);
+        else await collapse(job, last);
         job.completed = true;
         if (!job.stopRequested && !job.cancelled && job.quickUsedText) {
             const currentQuick = getQuickDraft(job.key);
@@ -677,7 +653,6 @@ ${quickText}`)
         job.notice?.finish(Boolean(job.completed && !job.cancelled && !job.stopRequested));
         showStaging();
         if (running === job) running = null;
-        if (!running && !pending) releaseAcuLease(settings(), saveSettings);
         ui?.sync();
         ui?.refresh();
     }
@@ -758,7 +733,6 @@ export function enable() {
         clearPending();
         cycle = { id: ++sequence, key: chatKey(), attempted: false,
             eligible: [undefined, 'normal', 'regenerate', 'swipe'].includes(type) && isSingleChat(getContext()) };
-        if (cycle.eligible && settings().auto) suppressAcuFirstPass(settings(), saveSettings);
         ui?.refresh();
     });
     subscribe(events.MESSAGE_RECEIVED, (id, type) => {

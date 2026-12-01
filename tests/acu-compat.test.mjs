@@ -9,58 +9,26 @@ import {
     releaseAcuLease,
     restoreLiveAcuFields,
     subscribeAcuActivity,
-    suppressAcuFirstPass,
-    triggerAcuFallbackUpdate,
 } from '../acu-compat.js';
 
-test('suppressAcuFirstPass only leases switches that were true and restores exact state', () => {
-    resetMockStHost();
-    const api = createMockAcuApi({ autoUpdateEnabled: true, worldSimulationPageEnabled: false });
-    globalThis.AutoCardUpdaterAPI = api;
-    let saved = 0;
-    const store = {};
-
-    assert.equal(suppressAcuFirstPass(store, () => { saved += 1; }), true);
-    assert.equal(api._state.autoUpdateEnabled, false);
-    assert.equal(api._state.worldSimulationPageEnabled, false);
-    assert.deepEqual(store.acuLease, { autoUpdateEnabled: true });
-    assert.equal(saved, 1);
-
-    const res = releaseAcuLease(store, () => { saved += 1; });
-    assert.deepEqual(res, { restoredAutoUpdate: true, pending: false });
-    assert.equal(api._state.autoUpdateEnabled, true);
-    assert.equal(api._state.worldSimulationPageEnabled, false);
-    assert.equal(store.acuLease, undefined);
-    assert.equal(saved, 2);
-});
-
-test('suppressAcuFirstPass does not enable autoUpdateEnabled if user originally turned it off', () => {
-    resetMockStHost();
-    const api = createMockAcuApi({ autoUpdateEnabled: false, worldSimulationPageEnabled: false });
-    globalThis.AutoCardUpdaterAPI = api;
-    const store = {};
-
-    assert.equal(suppressAcuFirstPass(store), false);
-    assert.equal(store.acuLease, undefined);
-    assert.deepEqual(releaseAcuLease(store), { restoredAutoUpdate: false, pending: false });
-    assert.equal(api._state.autoUpdateEnabled, false);
-});
-
-test('releaseAcuLease keeps persisted receipt when AutoCardUpdaterAPI is not mounted yet, then recovers once mounted', () => {
+test('releaseAcuLease keeps persisted legacy receipt when AutoCardUpdaterAPI is not mounted yet, then heals once mounted', () => {
     resetMockStHost();
     delete globalThis.AutoCardUpdaterAPI;
     delete globalThis.top;
+    let saved = 0;
     const store = { acuLease: { autoUpdateEnabled: true, worldSimulationPageEnabled: true } };
 
-    assert.deepEqual(releaseAcuLease(store), { restoredAutoUpdate: false, pending: true });
+    assert.deepEqual(releaseAcuLease(store, () => { saved += 1; }), { restoredAutoUpdate: false, pending: true });
     assert.deepEqual(store.acuLease, { autoUpdateEnabled: true, worldSimulationPageEnabled: true });
+    assert.equal(saved, 0);
 
     const api = createMockAcuApi({ autoUpdateEnabled: false, worldSimulationPageEnabled: false });
     globalThis.AutoCardUpdaterAPI = api;
-    assert.deepEqual(releaseAcuLease(store), { restoredAutoUpdate: true, pending: false });
+    assert.deepEqual(releaseAcuLease(store, () => { saved += 1; }), { restoredAutoUpdate: true, pending: false });
     assert.equal(api._state.autoUpdateEnabled, true);
     assert.equal(api._state.worldSimulationPageEnabled, true);
     assert.equal(store.acuLease, undefined);
+    assert.equal(saved, 1);
 });
 
 test('getAcuApi falls back to top window safely even when cross-origin throws', () => {
@@ -87,7 +55,6 @@ test('restoreLiveAcuFields preserves exact object identity and removes stale ACU
     const source = { mes: 'B', TavernDB_ACU_NativeSwipeState: liveArchive };
     const snap = captureLiveAcuFields(source);
 
-    // Simulate commitInplace assigning cloned/stale original fields onto source
     source.TavernDB_ACU_NativeSwipeState = { cloned: true };
     source.TavernDB_ACU_IsolatedData = { staleDraftA: true };
 
@@ -96,7 +63,7 @@ test('restoreLiveAcuFields preserves exact object identity and removes stale ACU
     assert.equal('TavernDB_ACU_IsolatedData' in source, false);
 });
 
-test('acuBusy, subscribeAcuActivity, and triggerAcuFallbackUpdate coordinate with AutoCardUpdaterAPI', async () => {
+test('acuBusy and subscribeAcuActivity coordinate with AutoCardUpdaterAPI without mutating settings', () => {
     resetMockStHost();
     const api = createMockAcuApi();
     globalThis.AutoCardUpdaterAPI = api;
@@ -112,9 +79,6 @@ test('acuBusy, subscribeAcuActivity, and triggerAcuFallbackUpdate coordinate wit
     api._setFilling(false);
     assert.equal(acuBusy(), false);
     assert.equal(notifications, 2);
-
-    assert.equal(await triggerAcuFallbackUpdate(), true);
-    assert.equal(api._triggerUpdateCalls, 1);
 
     unsubscribe();
     assert.deepEqual(api._listenerCounts, { fillStart: 0, update: 0 });

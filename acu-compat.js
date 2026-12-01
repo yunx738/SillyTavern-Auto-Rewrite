@@ -1,6 +1,6 @@
-// Compatibility bridge for 龙血玄黄·数据库 (AlbusKen/shujuku / AutoCardUpdaterAPI).
-// Uses only documented public AutoCardUpdaterAPI methods and preserves exact
-// TavernDB_ACU_* object references required by native-swipe-table.ts.
+// Passive compatibility helpers for 龙血玄黄·数据库 (AlbusKen/shujuku / AutoCardUpdaterAPI).
+// First-pass deferral & rewrite settlement are handled natively by shujuku without
+// mutating user settings toggles (avoiding debounced settings-save churn).
 
 const LEASE_KEY = 'acuLease';
 const LEASED_TOGGLES = ['autoUpdateEnabled', 'worldSimulationPageEnabled'];
@@ -64,45 +64,7 @@ function readLease(store) {
     return Object.keys(lease).length ? lease : null;
 }
 
-export function suppressAcuFirstPass(store, saveStore) {
-    if (!store || typeof store !== 'object') return false;
-    const api = getAcuApi();
-    const features = api?.features;
-    if (typeof features?.getAll !== 'function' || typeof features?.set !== 'function') return false;
-
-    const existing = readLease(store);
-    let current;
-    try {
-        current = features.getAll();
-    } catch (error) {
-        console.warn('[Auto Rewrite] Failed to read AutoCardUpdaterAPI.features', error);
-        return Boolean(existing);
-    }
-    const nextLease = { ...(existing ?? {}) };
-    let changedLease = false;
-
-    for (const key of LEASED_TOGGLES) {
-        if (current?.[key] === true) {
-            try {
-                features.set(key, false);
-                if (!nextLease[key]) {
-                    nextLease[key] = true;
-                    changedLease = true;
-                }
-            } catch (error) {
-                console.warn(`[Auto Rewrite] Failed to suppress ACU toggle ${key}`, error);
-            }
-        }
-    }
-
-    if (!Object.keys(nextLease).length) return false;
-    if (changedLease || !existing) {
-        store[LEASE_KEY] = nextLease;
-        saveStore?.();
-    }
-    return true;
-}
-
+/** One-time recovery for any legacy acuLease left in extensionSettings. */
 export function releaseAcuLease(store, saveStore) {
     const lease = readLease(store);
     if (!lease) {
@@ -115,7 +77,6 @@ export function releaseAcuLease(store, saveStore) {
     const api = getAcuApi();
     const features = api?.features;
     if (typeof features?.set !== 'function') {
-        // Keep the persisted receipt so recovery retries once ACU mounts.
         return { restoredAutoUpdate: false, pending: true };
     }
 
@@ -127,7 +88,7 @@ export function releaseAcuLease(store, saveStore) {
             features.set(key, true);
             if (key === 'autoUpdateEnabled') restoredAutoUpdate = true;
         } catch (error) {
-            console.warn(`[Auto Rewrite] Failed to restore ACU toggle ${key}`, error);
+            console.warn(`[Auto Rewrite] Failed to restore legacy ACU toggle ${key}`, error);
             remaining[key] = true;
         }
     }
@@ -176,18 +137,4 @@ export function subscribeAcuActivity(onChange) {
     };
     dispose.rebind = ensureBound;
     return dispose;
-}
-
-export async function triggerAcuFallbackUpdate() {
-    const api = getAcuApi();
-    if (typeof api?.triggerUpdate !== 'function') return false;
-    try {
-        if (typeof api.features?.getAll === 'function' && api.features.getAll()?.autoUpdateEnabled === false) {
-            return false;
-        }
-        return Boolean(await api.triggerUpdate());
-    } catch (error) {
-        console.warn('[Auto Rewrite] Fallback ACU triggerUpdate failed', error);
-        return false;
-    }
 }
