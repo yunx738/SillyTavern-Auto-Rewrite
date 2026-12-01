@@ -8,6 +8,7 @@ import { createModelRouting } from './model-routing.js';
 import { normalizeEntry, ensureFeedbackLibrary, composedFeedback, rebindCharacter } from './feedback-library.js';
 import { createBackgroundScheduler, disposeBackgroundDelays } from './background-scheduler.js';
 import { mvuBusy, mvuFeedback, prepareMvu, resetMvuFeedback, finishMvu, syncMvuChat, waitMvuWindow } from './mvu-compat.js';
+import { acuBusy, suppressAcuFirstPass, releaseAcuLease, subscribeAcuActivity, triggerAcuFallbackUpdate } from './acu-compat.js';
 import { canRewriteInplace, prepareInplace, generateInplace, commitInplace, restoreInplace,
     recoverInplace, ownsInplace, updateInplacePrompts, clearInplacePrompts, getInplaceReply, rememberStoppedInplace } from './inplace-rewrite.js';
 import { REVISION, TEMP, remember, collapse, restore, recover, markStaging, liveReply, showStaging, versionLink, jumpVersion, ownsTail, rememberStoppedFallback } from './revisions.js';
@@ -236,6 +237,7 @@ let cycle;
 let pending;
 let running;
 let scheduler;
+let disposeAcuActivity;
 let sequence = 0;
 let mvuReadyAt = 0;
 let status = '等待下一次生成';
@@ -313,6 +315,7 @@ function rewriteBlocker(ctx = getContext()) {
     if (core.swipeState === SWIPE_STATE.EDITING
         || document.querySelector('#chat :is(.edit_textarea, .reasoning_edit_textarea, .mes_edit_textarea)')) return '正在编辑消息';
     if (mvuBusy()) return '正在解析 MVU 变量';
+    if (acuBusy()) return '正在更新数据库表格';
     return '';
 }
 
@@ -325,11 +328,19 @@ function setStatus(text) {
     ui?.refresh();
 }
 
-function clearPending() {
+const saveSettings = () => getContext().saveSettingsDebounced();
+
+function syncAcuState() {
+    disposeAcuActivity?.rebind?.();
+    if (!running && !pending) releaseAcuLease(settings(), saveSettings);
+}
+
+function clearPending({ keepAcuLease = false } = {}) {
     scheduler?.cancel();
     cycle?.notice?.finish(false);
     if (cycle) cycle.notice = null;
     pending = null;
+    if (!keepAcuLease && !running) releaseAcuLease(settings(), saveSettings);
 }
 
 const beginNotice = () => globalThis[Symbol.for('st.generation-notifications.sequence.v1')]?.begin?.() ?? null;
@@ -485,7 +496,7 @@ function drainQueue() {
     cycle.attempted = true;
     const notice = cycle.notice;
     cycle.notice = null;
-    clearPending();
+    clearPending({ keepAcuLease: true });
     void rewrite(attempt, true, notice);
 }
 
@@ -543,8 +554,8 @@ async function rewrite(attempt, automatic = true, notice = null) {
 【本轮即时修改意见（最高优先级）】
 ${quickText}`)
         : baseFeedback;
-    if (!feedback) { notice?.finish(false); setStatus('当前没有生效的修改意见，请启用条目或填写即时意见'); ui?.openLibrary(); return; }
-    if (!matches(attempt, ctx) || !isIdle(ctx) || composerBusy()) { notice?.finish(false); return; }
+    if (!feedback) { releaseAcuLease(settings(), saveSettings); notice?.finish(false); setStatus('当前没有生效的修改意见，请启用条目或填写即时意见'); ui?.openLibrary(); return; }
+    if (!matches(attempt, ctx) || !isIdle(ctx) || composerBusy()) { releaseAcuLease(settings(), saveSettings); notice?.finish(false); return; }
     const now = Date.now();
     const firstStarted = Date.parse(attempt.message.gen_started);
     const job = { id: `rewrite-${now.toString(36)}-${Math.random().toString(36).slice(2)}`,
@@ -554,12 +565,15 @@ ${quickText}`)
         timing: { startedAt: automatic && Number.isFinite(firstStarted) ? Math.min(firstStarted, now) : now, rewriteStartedAt: now } };
     running = job;
     setStatus('正在准备重写');
+    let fallbackAcuSuppressed = false;
     try {
         prepareMvu(job);
         const instruction = feedback + (job.mvu?.active ? mvuFeedback : '');
         if (canRewriteInplace()) {
             await prepareInplace(job, instruction);
         } else {
+            fallbackAcuSuppressed = Boolean(settings().acuLease?.autoUpdateEnabled)
+                || suppressAcuFirstPass(settings(), saveSettings);
             const { message, index } = appendFeedback(ctx, instruction, job);
             job.feedback = message;
             resetMvuFeedback(job);
@@ -580,6 +594,14 @@ ${quickText}`)
             setStatus('等待 MVU 解析窗口');
             await waitMvuWindow(mvuReadyAt, () => sameJob(job) && (job.inplace ? ownsInplace(job) : getContext().chat.at(-1) === job.feedback));
             if (composerBusy()) throw new Error('输入框中出现了新草稿或附件，本次重写已停止');
+        }
+        if (job.inplace && settings().acuLease) {
+            // Drain any macrotask receiver queued by ACU for the first draft before
+            // restoring autoUpdateEnabled for the second-pass native swipe.
+            await new Promise(resolve => setTimeout(resolve, 0));
+            if (!sameJob(job) || !ownsInplace(job)) throw new Error('重写已取消或聊天已变化');
+            if (composerBusy()) throw new Error('输入框中出现了新草稿或附件，本次重写已停止');
+            releaseAcuLease(settings(), saveSettings);
         }
         // Keep the native event/tool pipeline. CC uses the real swipe handler;
         // older/non-CC installations retain the ordinary-turn fallback.
@@ -603,8 +625,20 @@ ${quickText}`)
         await finishMvu(job, last, () => sameJob(job) && (job.inplace ? ownsInplace(job)
             : job.stopRequested ? ownsTail(job) : getContext().chat.at(-1) === last));
         job.timing.finishedAt ??= Date.now();
-        if (job.inplace) await commitInplace(job, last);
-        else await collapse(job, last);
+        if (job.inplace) {
+            const committed = await commitInplace(job, last);
+            if (committed?.collapsedTail && !job.stopRequested) {
+                void triggerAcuFallbackUpdate();
+            }
+        } else {
+            await collapse(job, last);
+            await new Promise(resolve => setTimeout(resolve, 0));
+            const released = releaseAcuLease(settings(), saveSettings);
+            if (!job.stopRequested && (fallbackAcuSuppressed || released.restoredAutoUpdate)
+                && installed && chatKey() === job.key) {
+                void triggerAcuFallbackUpdate();
+            }
+        }
         job.completed = true;
         if (!job.stopRequested && !job.cancelled && job.quickUsedText) {
             const currentQuick = getQuickDraft(job.key);
@@ -643,6 +677,7 @@ ${quickText}`)
         job.notice?.finish(Boolean(job.completed && !job.cancelled && !job.stopRequested));
         showStaging();
         if (running === job) running = null;
+        if (!running && !pending) releaseAcuLease(settings(), saveSettings);
         ui?.sync();
         ui?.refresh();
     }
@@ -665,6 +700,8 @@ export function enable() {
     globalThis[RUNTIME]?.disable?.();
     installed = true;
     scheduler = createBackgroundScheduler(drainQueue);
+    disposeAcuActivity = subscribeAcuActivity(() => { ui?.refresh(); queue(); });
+    syncAcuState();
     globalThis[RUNTIME] = { disable };
     const { eventTypes: events } = getContext();
     ui = createRewriteUI({ getSettings: settings, getView: view, onVersions: openVersions, onRewrite: manualRewrite, onJump: jump,
@@ -683,8 +720,8 @@ export function enable() {
         onQuickChange: updateQuickDraft,
         onLibraryChange: () => { getContext().saveSettingsDebounced(); } });
     ui.install();
-    subscribe(events.APP_READY, () => { ui?.install(); void recoverInterrupted(); });
-    subscribe(events.SETTINGS_LOADED, () => { ui?.sync(); ui?.refresh(); });
+    subscribe(events.APP_READY, () => { syncAcuState(); ui?.install(); void recoverInterrupted(); });
+    subscribe(events.SETTINGS_LOADED, () => { syncAcuState(); ui?.sync(); ui?.refresh(); });
     for (const type of [events.CONNECTION_PROFILE_CREATED, events.CONNECTION_PROFILE_UPDATED,
         events.CONNECTION_PROFILE_DELETED, events.CONNECTION_PROFILE_LOADED,
         events.CHATCOMPLETION_MODEL_CHANGED, events.SETTINGS_UPDATED,
@@ -717,9 +754,11 @@ export function enable() {
             if (!running.generating || !options?.automatic_trigger) { running.cancelled = true; running.timing.finishedAt ??= Date.now(); setStatus('已由其他生成流程接管'); }
             return;
         }
+        disposeAcuActivity?.rebind?.();
         clearPending();
         cycle = { id: ++sequence, key: chatKey(), attempted: false,
             eligible: [undefined, 'normal', 'regenerate', 'swipe'].includes(type) && isSingleChat(getContext()) };
+        if (cycle.eligible && settings().auto) suppressAcuFirstPass(settings(), saveSettings);
         ui?.refresh();
     });
     subscribe(events.MESSAGE_RECEIVED, (id, type) => {
@@ -727,7 +766,7 @@ export function enable() {
             && type !== 'quiet' && sameJob(running) && Number(id) === getContext().chat.length - 1
             && (running.inplace ? ownsInplace(running) : ownsTail(running))) {
             running.replyReceived = true;
-            setStatus(mvuBusy() ? '正文已收到，正在解析 MVU 变量' : '正文已收到，正在完成酒馆收尾');
+            setStatus(mvuBusy() ? '正文已收到，正在解析 MVU 变量' : acuBusy() ? '正文已收到，正在更新数据库表格' : '正文已收到，正在完成酒馆收尾');
         }
         markStaging(running); ui?.refresh();
         if (running || !settings().auto || !cycle?.eligible || cycle.attempted || type === 'first_message') return;
@@ -788,11 +827,12 @@ export function enable() {
         events.CONNECTION_PROFILE_LOADED]) subscribe(type, () => {
         clearPending(); cycle = null;
         if (running) { running.cancelled = true; running.timing.finishedAt ??= Date.now(); }
+        else syncAcuState();
         setStatus('上下文已切换，等待下一次生成');
         ui?.sync();
         void recoverInterrupted();
     });
-    subscribe(events.CHAT_LOADED, () => { ui?.install(); void recoverInterrupted(); });
+    subscribe(events.CHAT_LOADED, () => { syncAcuState(); ui?.install(); void recoverInterrupted(); });
     for (const type of [events.MESSAGE_SWIPED, events.MESSAGE_UPDATED, events.MESSAGE_EDITED, events.MESSAGE_DELETED,
         events.CHARACTER_MESSAGE_RENDERED, events.MORE_MESSAGES_LOADED]) subscribe(type, () => ui?.refresh());
     subscribe(events.MESSAGE_SENT, id => {
@@ -817,15 +857,18 @@ export function disable() {
     installed = false;
     clearPending(); cycle = null;
     scheduler?.dispose(); scheduler = null;
+    disposeAcuActivity?.(); disposeAcuActivity = null;
     disposeBackgroundDelays();
     document.removeEventListener('visibilitychange', resumeBackgroundWork);
     window.removeEventListener('pageshow', resumeBackgroundWork);
     const job = running;
     if (job) {
         job.cancelled = true;
+        running = null;
         clearInplacePrompts(job);
         if (job.generating) getContext().stopGeneration();
     }
+    releaseAcuLease(settings(), saveSettings);
     const ctx = getContext();
     for (const [type, handler] of subscriptions.splice(0)) ctx.eventSource.removeListener(type, handler);
     $(document).off('.autoRewriteComposer');

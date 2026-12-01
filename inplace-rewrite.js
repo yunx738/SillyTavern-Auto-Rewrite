@@ -4,6 +4,7 @@ import { SWIPE_DIRECTION, SWIPE_SOURCE } from '../../../constants.js';
 import { getRegexedString, regex_placement } from '../../regex/engine.js';
 import { REVISION, keyOf } from './revisions.js';
 import { restoreMvu, commitMvu, mergeSwipeVariables, finishMvu, mvuTransaction } from './mvu-compat.js';
+import { captureLiveAcuFields, restoreLiveAcuFields } from './acu-compat.js';
 
 const TRANSACTION = 'auto_rewrite_inplace';
 const clone = value => structuredClone(value);
@@ -228,22 +229,35 @@ export async function commitInplace(job, result) {
     final.swipe_info = [...original.swipe_info, info(final)];
     mergeSwipeVariables(original, result, final);
     commitMvu(job, final);
+    const liveAcu = captureLiveAcuFields(job.source);
+    const collapsedTail = ctx.chat.length > job.index + 1;
+    const nativeSwipeSettled = result === job.source && !job.recovering && !collapsedTail;
     // Keep the original message object and ID. Subscribers see an update/swipe,
     // not a newly received ordinary chat turn followed by a deletion.
     for (const key of Object.keys(job.source)) if (!Object.hasOwn(final, key)) delete job.source[key];
     Object.assign(job.source, final);
-    if (ctx.chat.length > job.index + 1) ctx.chat.splice(job.index + 1);
+    restoreLiveAcuFields(job.source, liveAcu);
+    if (collapsedTail) ctx.chat.splice(job.index + 1);
     job.settled = true;
     clearInplacePrompts(job);
     ctx.addOneMessage(job.source, { type: 'swipe', forceId: job.index, scroll: false });
     await ctx.saveChat();
+    if (collapsedTail) {
+        await ctx.eventSource.emit(ctx.eventTypes.MESSAGE_DELETED, ctx.chat.length);
+        if (keyOf(getContext()) !== job.key || ctx.chat[job.index] !== job.source) return { collapsedTail };
+    }
     await ctx.eventSource.emit(ctx.eventTypes.MESSAGE_UPDATED, job.index);
-    if (keyOf(getContext()) !== job.key || ctx.chat[job.index] !== job.source) return;
-    await ctx.eventSource.emit(ctx.eventTypes.MESSAGE_SWIPED, job.index);
-    if (keyOf(getContext()) !== job.key || ctx.chat[job.index] !== job.source) return;
+    if (keyOf(getContext()) !== job.key || ctx.chat[job.index] !== job.source) return { collapsedTail };
+    // Native swipe.to already emitted MESSAGE_SWIPED and MESSAGE_RECEIVED('swipe').
+    // Emitting a second post-receive MESSAGE_SWIPED cancels ACU's queued table fill.
+    if (!nativeSwipeSettled) {
+        await ctx.eventSource.emit(ctx.eventTypes.MESSAGE_SWIPED, job.index);
+        if (keyOf(getContext()) !== job.key || ctx.chat[job.index] !== job.source) return { collapsedTail };
+    }
     job.source.swipes[job.source.swipe_id] = job.source.mes;
     job.source.swipe_info[job.source.swipe_id] = info(job.source);
     await ctx.saveChat();
+    return { collapsedTail };
 }
 
 export async function restoreInplace(job) {

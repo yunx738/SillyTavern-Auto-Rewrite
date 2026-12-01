@@ -2,6 +2,7 @@ import * as core from '../../../../script.js';
 import { getContext } from '../../../extensions.js';
 import { SWIPE_DIRECTION, SWIPE_SOURCE } from '../../../constants.js';
 import { restoreMvu, commitMvu, mergeSwipeVariables, syncMvuChat, mvuTransaction, finishMvu } from './mvu-compat.js';
+import { captureLiveAcuFields, restoreLiveAcuFields } from './acu-compat.js';
 
 export const REVISION = 'auto_rewrite_revision';
 export const TEMP = 'auto_rewrite_temporary';
@@ -165,6 +166,7 @@ export async function collapse(job, result) {
     final.swipe_id = rewrittenSwipe;
     final.swipe_info = [...original.swipe_info, info(final)];
     mergeSwipeVariables(original, result, final);
+    restoreLiveAcuFields(final, captureLiveAcuFields(job.source));
     ctx.chat.splice(job.index, ctx.chat.length - job.index, final);
     commitMvu(job, final);
     job.settled = true;
