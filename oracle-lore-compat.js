@@ -646,7 +646,21 @@ export async function buildOracleLoreFeedback(ctx, { draftText = '', fateDirecto
         || fallbackLore?.corpusName
         || '';
     const authorName = loreCtx?.authorStyle?.authorName || '';
-    const proseStyle = loreCtx?.authorStyle?.proseDigestText?.trim?.() || '';
+    const proseStyle = loreCtx?.authorStyle?.proseDigestText?.trim?.()
+        || loreCtx?.authorStyle?.outlineMandateText?.trim?.()
+        || '';
+    const rawCoupling = loreCtx?.authorStyle?.stylePlotCouplingText;
+    const couplingObj = loreCtx?.authorStyle?.stylePlotCoupling;
+    const stylePlotCouplingText = typeof rawCoupling === 'string' && rawCoupling.trim()
+        ? rawCoupling.trim()
+        : (couplingObj && typeof couplingObj === 'object'
+            ? [
+                couplingObj.povAndInteriority,
+                couplingObj.eventScaleAndCarrier || couplingObj.event_scale_and_carrier,
+                couplingObj.subtextAndWindowPaper || couplingObj.subtext_and_window_paper,
+                couplingObj.monologueAsPlot && typeof couplingObj.monologueAsPlot === 'string' ? couplingObj.monologueAsPlot : '',
+            ].filter(v => typeof v === 'string' && v.trim()).join('；')
+            : '');
 
     const gate = loreCtx?.temporalGate ?? null;
     const maxOrder = gate?.maxOrder
@@ -719,13 +733,17 @@ export async function buildOracleLoreFeedback(ctx, { draftText = '', fateDirecto
     gateLines.push('- 多视角原著还原与蝴蝶效应裁决：涉及原著既定情节（尤指{{user}}不在场的多视角/场外脉络）且{{user}}此前并未实质改变因果前提时，必须忠实还原原著脉络与角色自身抉择，绝不无故删改或强行围着{{user}}转；仅当{{user}}已确凿改变前置因果时，才按角色本性推演合理的蝴蝶效应。');
     sections.push(`3. 【严禁提前触发后期名场面·防冲突与多视角还原】\n${gateLines.join('\n')}`);
 
-    // 4. Author style priority, <pre> angle-bracket safety & <so_seq> tag preservation
+    // 4. Author style & plot isomorphism priority, <pre> angle-bracket safety & <so_seq> tag preservation
     const styleLines = [];
-    if (proseStyle || workTitle) {
+    if (proseStyle || stylePlotCouplingText || workTitle) {
         const header = workTitle
             ? `《${workTitle}》${authorName ? `（原作者：${authorName}）` : ''}`
             : '当前作品原著';
-        styleLines.push(`- 原作者文风最高优先级：重写稿的叙事腔调、句式呼吸、对话与旁白配比、心理描写质感及意象密度必须贴合${header}的真实文风${proseStyle ? `——${proseStyle}` : ''}。当通用修改意见中的现代白描极简偏好与本作原著作者文风冲突时，一律以本作原作者文风为准（去AI套话、去机械分解动作与去媚{{user}}原则照常生效）。`);
+        styleLines.push(`- 原著文风与剧情同构保真（最高文风优先级）：重写稿的叙事腔调、句式呼吸、对话与旁白配比、心理描写质感及事件尺度必须贴合${header}的真实叙事语法${proseStyle ? `——${proseStyle}` : ''}。`);
+        if (stylePlotCouplingText) {
+            styleLines.push(`- 本作文风—剧情耦合特征：${stylePlotCouplingText}`);
+        }
+        styleLines.push('- 文风即剧情机制保护（反机械极简）：文风与剧情推进机制强绑定。当原作属于强第一人称内心独白/吐槽解构、潜台词试探、“读空气”或微日常张力流派（如《春物》式叙事）时，主角特有的迂回独白、自嘲比喻、言不由衷的插科打诨以及“看破不说破”的留白停顿本身就是核心剧情载体——若与通用修改意见中的“精简心理活动 / 删减比喻修饰 / 不赋予普通停顿与眼神深意”冲突，一律以原作者文风与潜台词机制为最高优先级（只剔除虚假的AI套话、监控式机械微动作与无依据媚{{user}}，严禁把潜台词拉扯与窗户纸改写成直白摊牌，也严禁把标志性独白削成干瘪现代白描）！');
     }
     const usesPreBlock = /<pre\b/i.test(feedbackText);
     if (usesPreBlock || plotGuides.length || seqPulse) {

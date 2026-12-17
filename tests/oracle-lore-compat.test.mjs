@@ -719,6 +719,49 @@ test('buildOracleLoreFeedback composes LoreCodex temporal gate, author style, St
     assert.match(fallbackComposed, /议会副官借刀杀人/);
     assert.match(fallbackComposed, /保持悬疑压迫感，不要提前和盘托出/);
     assert.match(fallbackComposed, /能力失控、力量暴走反噬/);
+
+    // 4. Oregairu (《春物》) style-plot coupling: protects 1st-person twisted monologue, reading-the-air pauses, and subtext window-paper against generic minimalist rules
+    ctx.extensionPrompts = {};
+    delete globalThis.TavernHelper;
+    globalThis.LoreCodexAPI = {
+        getRewriteContext: () => ({
+            schemaVersion: 1,
+            enabled: true,
+            chatId: 'chat-oregairu',
+            corpusId: 'oregairu',
+            corpusName: '我的青春恋爱物语果然有问题',
+            temporalGate: {
+                maxOrder: 7,
+                orderLabel: '卷序',
+                unlockedStageSummary: '侍奉部京都修学旅行前夕，表面维持日常委托，实则三人都在回避关系裂痕。',
+                lookaheadAnchors: [
+                    { order: 8, title: '第八卷·学生会选举与真物独白', preconditionHint: '保持看破不说破的脆弱平衡，严禁提前摊牌哭诉' },
+                ],
+                futureInvariants: ['侍奉部尚未公开决裂，真物诉求尚未在三人面前捅破'],
+            },
+            authorStyle: {
+                source: 'derived',
+                workTitle: '我的青春恋爱物语果然有问题',
+                authorName: '渡航',
+                outlineMandateText: '春物式微日常潜台词叙事大纲规范',
+                proseDigestText: '第一人称高密度自嘲吐槽独白与轻快毒舌冷幽默对话交织，日常微事件（罐装咖啡、泡茶停顿、群聊已读）承载核心人际张力。',
+                stylePlotCouplingText: '强第一人称迂回独白即剧情本体；事件尺度锚定部室微日常与社交空气变化；坚持“读空气”与潜台词试探，严禁在转折点前直白捅破窗户纸。',
+            },
+            activePlotGuide: null,
+        }),
+    };
+
+    const oregairuComposed = await buildOracleLoreFeedback(ctx, {
+        draftText: '初稿',
+        feedbackText: '不要强行思考，不要为普通的停顿赋予深层含义',
+    });
+    assert.match(oregairuComposed, /《我的青春恋爱物语果然有问题》（原作者：渡航）/);
+    assert.match(oregairuComposed, /原著文风与剧情同构保真/);
+    assert.match(oregairuComposed, /强第一人称迂回独白即剧情本体/);
+    assert.match(oregairuComposed, /读空气/);
+    assert.match(oregairuComposed, /看破不说破/);
+    assert.match(oregairuComposed, /严禁把潜台词拉扯与窗户纸改写成直白摊牌/);
+    assert.match(oregairuComposed, /严禁把标志性独白削成干瘪现代白描/);
 });
 
 test('bundledFeedbackVersion=3 adds selectable canon anti-OOC 5-step preset without overwriting user feedback entries', async t => {
