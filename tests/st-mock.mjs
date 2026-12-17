@@ -270,13 +270,27 @@ const VIRTUAL_MODULES = new Map([
         export function getPresetManager() { return { getCompletionPresetByName: () => ({}) }; }
     `],
     ['st-virtual:///slash-commands.js', `
-        export const CONNECT_API_MAP = { openai: { selected: 'openai', source: 'openai' } };
+        export const CONNECT_API_MAP = {
+            openai: { selected: 'openai', source: 'openai' },
+            custom: { selected: 'openai', source: 'custom' },
+        };
     `],
     ['st-virtual:///openai.js', `
         export const model_list = [];
         export const proxies = [];
-        export const settingsToUpdate = { openai_model: ['#model_openai_select', 'openai_model', '', true] };
-        export function getChatCompletionModel(s) { return s?.openai_model || 'gpt-4o'; }
+        export const settingsToUpdate = {
+            openai_model: ['#model_openai_select', 'openai_model', '', true],
+            custom_model: ['#model_custom_select', 'custom_model', '', true],
+            custom_url: ['#custom_api_url_text', 'custom_url', '', true],
+            custom_include_headers: ['#custom_include_headers', 'custom_include_headers', '', true],
+            custom_include_body: ['#custom_include_body', 'custom_include_body', '', true],
+            custom_exclude_body: ['#custom_exclude_body', 'custom_exclude_body', '', true],
+        };
+        export function getChatCompletionModel(s) {
+            const src = s?.chat_completion_source || 'openai';
+            const field = src === 'makersuite' ? 'google_model' : src + '_model';
+            return s?.[field] || s?.openai_model || 'gpt-4o';
+        }
     `],
     ['st-virtual:///swipe-picker.js', `
         export async function openReadOnlySwipePicker() {}

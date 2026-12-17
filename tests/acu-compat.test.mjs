@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createMockAcuApi, resetMockStHost } from './st-mock.mjs';
-import {
+
+const {
     acuBusy,
     captureLiveAcuFields,
     getAcuApi,
@@ -9,7 +10,7 @@ import {
     releaseAcuLease,
     restoreLiveAcuFields,
     subscribeAcuActivity,
-} from '../acu-compat.js';
+} = await import('../acu-compat.js');
 
 test('releaseAcuLease keeps persisted legacy receipt when AutoCardUpdaterAPI is not mounted yet, then heals once mounted', () => {
     resetMockStHost();

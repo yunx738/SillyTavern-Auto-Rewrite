@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { resetMockStHost } from './st-mock.mjs';
-import { prepareInplace, commitInplace } from '../inplace-rewrite.js';
-import { collapse, remember, TEMP } from '../revisions.js';
+
+const { prepareInplace, commitInplace } = await import('../inplace-rewrite.js');
+const { collapse, remember, TEMP } = await import('../revisions.js');
 
 test('commitInplace on native swipe preserves exact ACU object references, drops rolled-back draft ACU fields, and skips redundant MESSAGE_SWIPED', async () => {
     const ctx = resetMockStHost();

@@ -37,7 +37,7 @@
 https://github.com/yunx738/SillyTavern-Auto-Rewrite
 ```
 
-或者手动下载源码，将 `index.js`、`revisions.js`、`inplace-rewrite.js`、`background-scheduler.js`、`mvu-compat.js`、`acu-compat.js`、`ui.js`、`feedback-library.js`、`feedback-library-ui.js`、`model-routing.js`、`manifest.json`、`style.css` 放到酒馆的第三方扩展目录下，刷新页面即可。
+或者手动下载源码，将 `index.js`、`revisions.js`、`inplace-rewrite.js`、`background-scheduler.js`、`mvu-compat.js`、`acu-compat.js`、`oracle-lore-compat.js`、`ui.js`、`feedback-library.js`、`feedback-library-ui.js`、`model-routing.js`、`manifest.json`、`style.css` 放到酒馆的第三方扩展目录下，刷新页面即可。
 
 > 如果之前装过旧的定制版，建议先禁用或替换掉旧版，避免两个扩展同时触发。
 
@@ -69,7 +69,8 @@ https://github.com/yunx738/SillyTavern-Auto-Rewrite
 - **3.3 验证状态**：本轮未运行测试、构建、浏览器回归或真实模型请求。同楼路径需要按实际使用的预设和插件组合确认。
 
 - **MVU 变量兼容**：重写前等待首轮生成和 MVU 额外解析结束，从原回复之前最近的有效楼层快照取得本轮初始变量。第二稿基于该状态生成并更新变量，避免累加首稿变化；原稿与重写稿分别保存对应 Swipe 的变量，取消或刷新中断后恢复原稿变量。启用了 MVU 聊天变量镜像时也同步恢复或切换。若当前页面未启用 MVU（仅聊天历史留有旧变量）或重写稿未触发新的 MVU 变量快照，将保留已生成的重写稿并沿用本轮初始变量，不再丢弃重写正文。
-- **龙血玄黄·数据库（shujuku / AutoCardUpdater）兼容**：开启「自动重写」时，首轮初稿自动通过数据库公开接口临时抑制填表（及后台推演）并在崩溃/中断时自动恢复原开关，仅在第二轮重写定稿后触发一次填表；同楼定稿原样保留 `TavernDB_ACU_*` 实时对象引用且不重复派发二次 `MESSAGE_SWIPED`，完整兼容数据库原生 Swipe 世界书回退与「查看原稿 / 返回重写版」候选表格切换；填表运行期间提供忙碌保护，非同楼降级路径合并回原楼后自动调用 `triggerUpdate` 补填。
+- **龙血玄黄·数据库（shujuku / AutoCardUpdater）兼容**：开启「自动重写」时，由数据库原生协调首稿暂缓与重写定稿结算；同楼定稿原样保留 `TavernDB_ACU_*` 实时对象引用且不重复派发二次 `MESSAGE_SWIPED`，完整兼容数据库原生 Swipe 世界书回退与「查看原稿 / 返回重写版」候选表格切换；填表运行期间提供忙碌保护。
+- **故事神谕 / 故事神谕·大纲版 / LoreCodex / 命运织机（Fate & Weave）兼容与协同**：暴露 `globalThis.AutoRewriteAPI` 供故事神谕与 LoreCodex 全自动大纲接管在首轮初稿期自动让路、仅在重写定稿后运行后台编排；手动重写在神谕后台忙碌（`.so-reply-busy`）时自动等待收尾，重写模型切换严格隔离神谕小剧场／实时预设并发请求；完整保留 `swipe_info` 中的 `story_oracle_fix` 标记、`<so_seq>` 落拍感应标签与 `fate_director` 楼层徽章，剥离初稿提示词中的 `<!--so-theater:...-->` 快照并清理陈旧 `display_text` 缓存；重写期间自动锁定命运织机本轮骰点与节拍不重掷、不双计轮次，并在 `depth: 0` 自动注入激活大纲（`<plot_outline>` / `<volume_outline>` / `<arc_outline>`）、防抢跑时序边界、防冲突不变量与原作者文风硬约束；内置可选条目「原著防抢跑·角色防OOC五步精修版」。
 - **其他数据库插件**：普通对话流预设继续走酒馆原生流程。未接入公开接口的其他第三方插件自行写入的总结或删除的历史正文不在回滚范围内。
 - **额度消耗**：每次重写会多发一次模型请求，开启自动重写时单轮会消耗两轮额度。
 - **适用范围**：目前只支持单角色聊天；群聊、开场白和纯空白回复不会触发。

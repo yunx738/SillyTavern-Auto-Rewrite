@@ -1,8 +1,8 @@
 {
     "display_name": "正文重写 · 独立版",
     "author": "wujimol",
-    "version": "3.5.2",
-    "description": "手动或自动重写正文，同楼保留各版（兼容龙血玄黄·数据库）；修改意见支持条目仓库、预设与角色绑定及顺序组合。无需修改酒馆本体。",
+    "version": "3.6.0",
+    "description": "手动或自动重写正文，同楼保留各版（兼容龙血玄黄·数据库、故事神谕·大纲版、LoreCodex 与命运织机）；修改意见支持条目仓库、预设与角色绑定及顺序组合。无需修改酒馆本体。",
     "homePage": "https://github.com/yunx738/SillyTavern-Auto-Rewrite",
     "loading_order": 220,
     "requires": [],

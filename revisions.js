@@ -3,6 +3,7 @@ import { getContext } from '../../../extensions.js';
 import { SWIPE_DIRECTION, SWIPE_SOURCE } from '../../../constants.js';
 import { restoreMvu, commitMvu, mergeSwipeVariables, syncMvuChat, mvuTransaction, finishMvu } from './mvu-compat.js';
 import { captureLiveAcuFields, restoreLiveAcuFields } from './acu-compat.js';
+import { buildPreservedSwipeInfo, sanitizeSettledRewriteExtra } from './oracle-lore-compat.js';
 
 export const REVISION = 'auto_rewrite_revision';
 export const TEMP = 'auto_rewrite_temporary';
@@ -138,9 +139,8 @@ async function redraw(index, key, { preserve = false } = {}) {
     return pin;
 }
 
-function info(message) {
-    return { send_date: message.send_date, gen_started: message.gen_started, gen_finished: message.gen_finished,
-        extra: structuredClone(message.extra ?? {}) };
+function info(message, swipeId = null) {
+    return buildPreservedSwipeInfo(message, swipeId);
 }
 
 export async function collapse(job, result) {
@@ -151,10 +151,10 @@ export async function collapse(job, result) {
     if (!Array.isArray(original.swipes) || !original.swipes.length) original.swipes = [original.mes];
     original.swipes[sourceSwipe] = job.attempt.text;
     original.swipe_info = original.swipes.map((_, i) => structuredClone(original.swipe_info?.[i] ?? {}));
-    original.swipe_info[sourceSwipe] = info(original);
+    original.swipe_info[sourceSwipe] = info(original, sourceSwipe);
     const final = { ...original, ...structuredClone(result), name: original.name, is_user: false, is_system: false };
     final.extra = structuredClone(result.extra ?? {});
-    delete final.extra[TEMP];
+    sanitizeSettledRewriteExtra(final, job.source, original);
     const parent = original.extra?.[REVISION];
     const inherited = parent?.originalHash ? original.swipes.findIndex(text => fingerprint(text) === parent.originalHash) : parent?.originalSwipe;
     const originalSwipe = Number.isInteger(inherited) && inherited >= 0 && inherited < original.swipes.length ? inherited : sourceSwipe;

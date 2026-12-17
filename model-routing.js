@@ -238,8 +238,17 @@ export function createModelRouting() {
             }
         }
         const event = ctx.eventTypes.CHAT_COMPLETION_SETTINGS_READY;
+        const expectedModel = target.settings[modelField(target.source)] || target.model;
         const injectSecret = data => {
-            if (!acceptsRequest() || data.chat_completion_source !== target.source) return;
+            if (!data || typeof data !== 'object') return;
+            if (!acceptsRequest(data) || data.chat_completion_source !== target.source) return;
+            if (typeof data.model === 'string' && data.model && expectedModel && data.model !== expectedModel) return;
+            if (target.source === 'custom' && typeof data.custom_url === 'string'
+                && data.custom_url !== (target.settings.custom_url || '')) return;
+            if (target.source === 'custom' && target.secretId && typeof data.custom_include_headers === 'string') {
+                const expectedHeaders = ctx.substituteParams(target.settings.custom_include_headers || '');
+                if (data.custom_include_headers !== expectedHeaders) return;
+            }
             if (target.secretId) data.secret_id = target.secretId;
             // Request-local hint for hosts that support terminal custom SSE chunks.
             if (target.source === 'custom') data[Symbol.for('st.auto-rewrite.custom-stream')] = true;

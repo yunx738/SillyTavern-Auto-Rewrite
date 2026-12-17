@@ -5,11 +5,11 @@ import { getRegexedString, regex_placement } from '../../regex/engine.js';
 import { REVISION, keyOf } from './revisions.js';
 import { restoreMvu, commitMvu, mergeSwipeVariables, finishMvu, mvuTransaction } from './mvu-compat.js';
 import { captureLiveAcuFields, restoreLiveAcuFields } from './acu-compat.js';
+import { buildPreservedSwipeInfo, sanitizeSettledRewriteExtra, stripOraclePromptArtifacts } from './oracle-lore-compat.js';
 
 const TRANSACTION = 'auto_rewrite_inplace';
 const clone = value => structuredClone(value);
-const info = message => ({ send_date: message.send_date, gen_started: message.gen_started,
-    gen_finished: message.gen_finished, extra: clone(message.extra ?? {}) });
+const info = (message, swipeId = null) => buildPreservedSwipeInfo(message, swipeId);
 const usable = message => message && !message.is_user && !message.is_system
     && Boolean(message.mes?.trim()) && message.mes.trim() !== '...';
 const fingerprint = text => {
@@ -47,7 +47,12 @@ function rebuildOriginal(source, record) {
         original.swipes = Array.isArray(original.swipes) ? original.swipes.slice(0, count) : [];
         original.swipes[swipeId] = record.draft.mes;
         original.swipe_info = Array.isArray(original.swipe_info) ? original.swipe_info.slice(0, count) : [];
-        original.swipe_info[swipeId] = info(record.draft);
+        original.swipe_info[swipeId] = {
+            send_date: record.draft.send_date,
+            gen_started: record.draft.gen_started,
+            gen_finished: record.draft.gen_finished,
+            extra: clone(record.draft.swipeExtra ?? record.draft.extra ?? {}),
+        };
     }
     if (record.hadSwipeId === false) delete original.swipe_id;
     else original.swipe_id = swipeId;
@@ -92,7 +97,7 @@ export function updateInplacePrompts(job, type = 'swipe') {
     // tool exchange, rather than being repeated after its results.
     const tail = getContext().chat.slice(job.index);
     const depth = type === 'swipe' ? 0 : tail.filter(m => !m.is_system || Array.isArray(m.extra?.tool_invocations)).length;
-    const draft = getRegexedString(job.original.mes, regex_placement.AI_OUTPUT, { isPrompt: true, depth: depth + 1 });
+    const draft = getRegexedString(stripOraclePromptArtifacts(job.original.mes), regex_placement.AI_OUTPUT, { isPrompt: true, depth: depth + 1 });
     const feedback = getRegexedString(job.inplaceFeedback, regex_placement.USER_INPUT, { isPrompt: true, depth });
     // Native CC in-chat injection visits newest first (user, assistant), then
     // inserts at the start of chatHistory: assistant draft -> user feedback.
@@ -121,7 +126,7 @@ export async function prepareInplace(job, feedback) {
         delete entry?.extra?.[TRANSACTION];
         delete entry?.extra?.auto_rewrite_mvu;
     }
-    const draftInfo = info(job.original);
+    const draftInfo = info(job.original, job.attempt.swipeId);
     source.swipe_info[job.attempt.swipeId] = draftInfo;
     job.targetSwipe = source.swipes.length;
     source.extra ??= {};
@@ -140,7 +145,8 @@ export async function prepareInplace(job, feedback) {
             gen_started: draftInfo.gen_started,
             gen_finished: draftInfo.gen_finished,
             title: job.original.title,
-            extra: clone(draftInfo.extra),
+            extra: clone(job.original.extra ?? {}),
+            swipeExtra: clone(draftInfo.extra),
         },
     };
     // Keep only a lightweight marker on the draft swipe_info entry: if native
@@ -206,11 +212,10 @@ export async function commitInplace(job, result) {
     if (!original.swipes.length) original.swipes.push(original.mes);
     original.swipes[job.attempt.swipeId] = job.attempt.text;
     original.swipe_info = original.swipes.map((_, i) => clone(original.swipe_info?.[i] ?? {}));
-    original.swipe_info[job.attempt.swipeId] = info(job.original);
+    original.swipe_info[job.attempt.swipeId] = info(job.original, job.attempt.swipeId);
     const final = { ...original, ...clone(result), name: original.name, is_user: false, is_system: false };
     final.extra = clone(result.extra ?? {});
-    delete final.extra[TRANSACTION];
-    delete final.extra.auto_rewrite_mvu;
+    sanitizeSettledRewriteExtra(final, job.source, original);
     const parent = original.extra?.[REVISION];
     let originalSwipe = parent?.originalHash ? original.swipes.findIndex(text => fingerprint(text) === parent.originalHash)
         : Number.isInteger(parent?.originalSwipe) ? parent.originalSwipe : job.attempt.swipeId;

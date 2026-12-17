@@ -9,6 +9,8 @@ import { normalizeEntry, ensureFeedbackLibrary, composedFeedback, rebindCharacte
 import { createBackgroundScheduler, disposeBackgroundDelays } from './background-scheduler.js';
 import { mvuBusy, mvuFeedback, prepareMvu, resetMvuFeedback, finishMvu, syncMvuChat, waitMvuWindow } from './mvu-compat.js';
 import { acuBusy, releaseAcuLease, subscribeAcuActivity } from './acu-compat.js';
+import { acquireFateDirectorGuard, buildOracleLoreFeedback, installAutoRewriteApi,
+    isForeignSettingsReady, oraclePostReplyBusy, subscribeOracleActivity } from './oracle-lore-compat.js';
 import { canRewriteInplace, prepareInplace, generateInplace, commitInplace, restoreInplace,
     recoverInplace, ownsInplace, updateInplacePrompts, clearInplacePrompts, getInplaceReply, rememberStoppedInplace } from './inplace-rewrite.js';
 import { REVISION, TEMP, remember, collapse, restore, recover, markStaging, liveReply, showStaging, versionLink, jumpVersion, ownsTail, rememberStoppedFallback } from './revisions.js';
@@ -140,6 +142,15 @@ const EXTENDED_FEEDBACK = `上一轮正文我不太满意，请重新认真写�
 完成重写后，从普通读者的角度检查正文是否仍有怪味，原来的问题是否真正解决，有没有为了执行修改意见而产生新的刻意感。
 先谈谈你的理解，800字左右，不要直接在里面写重写的计划，使用<pre>...<pre> 标签包裹
 然后直接输出完整的新正文`;
+const CANON_ANTI_OOC_FEEDBACK_NAME = '原著防抢跑·角色防OOC五步精修版';
+const CANON_ANTI_OOC_FEEDBACK = `上一轮正文需要认真重写。不是简单换词润色，而是找出上一稿中人物刻板、台词生硬、情绪空洞、媚{{user}}、偏离当前剧情节拍或偷懒透支后期名场面的问题，有针对性地改好。
+在输出新正文前，必须先使用 <pre>...</pre> 标签做一次 800～1000 字左右的五步审稿诊断（重要解析铁律：在 pre 标签内部严禁出现任何尖括号 < 或 >，提及 plot_outline、so_seq、UpdateVariable 等标签或区块名时一律只写纯字母或中文名）。分析必须具体到在场的每一个重要角色（不限于{{user}}），每一点末尾只用一两句写清“本轮具体改法”，不要在 pre 内直接默写重写大纲：
+1. 在场关键人物的当下处境与真实意图（去性格标签、防OOC、去工具人）：结合整体剧情、原著/角色卡设定与生活常识，逐一检查每个在场角色的反应、顾虑和行动是否出于此刻真实处境与当前已知信息（严禁超前未卜先知），有无沦为表演人设标签或配合预定结果的排练工具人？
+2. 台词与互动的自然度（去辩论赛、去设定传声筒）：检查台词是否符合人物当下的交流目的，有无句句接话争占语言上风的辩论赛/相声式对话，或借角色之口生硬复述设定、逐一排除剧情障碍的尬词？
+3. 心理刻画的具体度与去媚{{user}}审视：心理描写是否只贴“心跳加速、难以言喻”等空泛情绪标签或机械拆解微表情，而缺少具体念头、过往记忆与个人偏见？是否存在虚构他人过去情感缺失、贬低配角/原伴侣或无依据拔高{{user}}普通言行的套路？
+4. 严禁偷懒提前搬运后期名场面与多视角原著还原：严查上一稿是否为了凑高潮而偷懒将后期未解锁的原著名场面、重大揭秘提前拉到本轮充数？过渡阶段必须严守当前时间线与角色设定扎实推进；涉及原著多视角/场外情节且{{user}}并未实质改变因果前提时，必须忠实还原原著脉络与角色抉择，仅在{{user}}确凿改变前置因果时推演合理蝴蝶效应。
+5. 自然生活化衔接、原作者文风对齐与收束克制：保留上一稿中原本写得自然鲜活的生活化细节与好台词，贴合作品原作者的叙事节奏与文风质感，自然承接前文余温，严禁为了凑字数或硬留悬念而节外生枝乱开新剧情。
+闭合 </pre> 后空一行，直接输出完整的新正文。`;
 const PREVIOUS_DEFAULT_FEEDBACKS = [
     EXTENDED_FEEDBACK,
     `上一轮正文我不太满意，请认真重写一遍。
@@ -238,6 +249,8 @@ let pending;
 let running;
 let scheduler;
 let disposeAcuActivity;
+let disposeOracleActivity;
+let autoRewriteApi;
 let sequence = 0;
 let mvuReadyAt = 0;
 let status = '等待下一次生成';
@@ -274,7 +287,7 @@ function settings() {
     if (typeof all[KEY].profileId !== 'string') all[KEY].profileId = '';
     if (typeof all[KEY].model !== 'string') all[KEY].model = '';
     if (ensureFeedbackLibrary(all[KEY], all[KEY].feedback === DEFAULT_FEEDBACK ? DEFAULT_FEEDBACK_NAME : undefined)) changed = true;
-    if (all[KEY].bundledFeedbackVersion !== 2) {
+    if ((all[KEY].bundledFeedbackVersion ?? 0) < 2) {
         const entries = all[KEY].feedbackEntries;
         for (const entry of entries) {
             if (['常驻修改意见', EXTENDED_FEEDBACK_NAME].includes(entry?.name) && PREVIOUS_DEFAULT_FEEDBACKS.includes(entry.content)) {
@@ -288,6 +301,14 @@ function settings() {
             }
         }
         all[KEY].bundledFeedbackVersion = 2;
+        changed = true;
+    }
+    if ((all[KEY].bundledFeedbackVersion ?? 0) < 3) {
+        const entries = all[KEY].feedbackEntries;
+        if (!entries.some(entry => entry?.content === CANON_ANTI_OOC_FEEDBACK || entry?.name === CANON_ANTI_OOC_FEEDBACK_NAME)) {
+            entries.push(normalizeEntry({ name: CANON_ANTI_OOC_FEEDBACK_NAME, content: CANON_ANTI_OOC_FEEDBACK, enabled: false, always: true, order: 2 }));
+        }
+        all[KEY].bundledFeedbackVersion = 3;
         changed = true;
     }
     if (changed) getContext().saveSettingsDebounced();
@@ -306,7 +327,7 @@ function composerBusy() {
     return Boolean(document.getElementById('send_textarea')?.value.trim()) || hasPendingFileAttachment();
 }
 
-function rewriteBlocker(ctx = getContext()) {
+function rewriteBlocker(ctx = getContext(), { automatic = false } = {}) {
     if (core.isChatSaving) return '正在保存聊天';
     const stream = ctx.streamingProcessor;
     if (stream?.isFinished || stream?.isFinalizing || stream?.isStopped) return '正在完成回复收尾';
@@ -316,11 +337,22 @@ function rewriteBlocker(ctx = getContext()) {
         || document.querySelector('#chat :is(.edit_textarea, .reasoning_edit_textarea, .mes_edit_textarea)')) return '正在编辑消息';
     if (mvuBusy()) return '正在解析 MVU 变量';
     if (acuBusy()) return '正在更新数据库表格';
+    if (!automatic && !pending && oraclePostReplyBusy()) return '正在完成故事神谕后台处理';
     return '';
 }
 
-function isIdle(ctx = getContext()) {
-    return !rewriteBlocker(ctx);
+function isIdle(ctx = getContext(), options) {
+    return !rewriteBlocker(ctx, options);
+}
+
+function imminentAutoIndex(ctx = getContext()) {
+    if (!installed || running || pending || !settings().auto || !cycle?.eligible || cycle.attempted) return null;
+    if (chatKey(ctx) !== cycle.key || !isSingleChat(ctx)) return null;
+    const stream = ctx.streamingProcessor;
+    if (stream?.isStopped || stream?.abortController?.signal?.aborted) return null;
+    const message = ctx.chat?.at?.(-1);
+    if (!message || message.is_user || message.is_system || !message.mes?.trim() || message.mes.trim() === '...') return null;
+    return ctx.chat.length - 1;
 }
 
 function setStatus(text) {
@@ -332,6 +364,7 @@ const saveSettings = () => getContext().saveSettingsDebounced();
 
 function syncAcuState() {
     disposeAcuActivity?.rebind?.();
+    disposeOracleActivity?.rebind?.();
     if (!running && !pending) releaseAcuLease(settings(), saveSettings);
 }
 
@@ -339,7 +372,9 @@ function clearPending() {
     scheduler?.cancel();
     cycle?.notice?.finish(false);
     if (cycle) cycle.notice = null;
+    const hadPending = Boolean(pending);
     pending = null;
+    if (hadPending) autoRewriteApi?.notify();
 }
 
 const beginNotice = () => globalThis[Symbol.for('st.generation-notifications.sequence.v1')]?.begin?.() ?? null;
@@ -422,7 +457,7 @@ async function manualRewrite(attempt) {
         return;
     }
     const waitId = ++manualWaitId;
-    const transient = new Set(['正在保存聊天', '正在完成回复收尾', '正在切换回复版本']);
+    const transient = new Set(['正在保存聊天', '正在完成回复收尾', '正在切换回复版本', '正在完成故事神谕后台处理']);
     let blocker = rewriteBlocker(ctx);
     const startedAt = Date.now();
     try {
@@ -485,7 +520,7 @@ function drainQueue() {
         setStatus('聊天或回复已变化，已取消本次自动重写');
         return;
     }
-    const blocker = rewriteBlocker(ctx);
+    const blocker = rewriteBlocker(ctx, { automatic: true });
     if (blocker) { setStatus(blocker); scheduler?.retry(); return; }
     if (composerBusy()) { setStatus('输入框有草稿或附件，暂缓自动重写'); scheduler?.retry(); return; }
     // Capture the finalized text after receive/render handlers and MVU's
@@ -554,7 +589,7 @@ async function rewrite(attempt, automatic = true, notice = null) {
 ${quickText}`)
         : baseFeedback;
     if (!feedback) { notice?.finish(false); setStatus('当前没有生效的修改意见，请启用条目或填写即时意见'); ui?.openLibrary(); return; }
-    if (!matches(attempt, ctx) || !isIdle(ctx) || composerBusy()) { notice?.finish(false); return; }
+    if (!matches(attempt, ctx) || !isIdle(ctx, { automatic }) || composerBusy()) { notice?.finish(false); return; }
     const now = Date.now();
     const firstStarted = Date.parse(attempt.message.gen_started);
     const job = { id: `rewrite-${now.toString(36)}-${Math.random().toString(36).slice(2)}`,
@@ -563,11 +598,20 @@ ${quickText}`)
         cancelled: false, generating: false, automatic, notice: notice ?? beginNotice(), quickUsedText: quickText,
         timing: { startedAt: automatic && Number.isFinite(firstStarted) ? Math.min(firstStarted, now) : now, rewriteStartedAt: now } };
     running = job;
+    autoRewriteApi?.notify();
     setStatus('正在准备重写');
     try {
+        const canInplace = canRewriteInplace();
+        job.fateGuard = acquireFateDirectorGuard(ctx, { inplace: canInplace });
         prepareMvu(job);
-        const instruction = feedback + (job.mvu?.active ? mvuFeedback : '');
-        if (canRewriteInplace()) {
+        const oracleLoreAppendix = await buildOracleLoreFeedback(ctx, {
+            draftText: attempt.text,
+            fateDirectorCue: canInplace ? '' : job.fateGuard.cueText,
+            feedbackText: feedback,
+        });
+        if (!sameJob(job) || !matches(attempt, getContext())) throw new Error('重写已取消或聊天已变化');
+        const instruction = feedback + (job.mvu?.active ? mvuFeedback : '') + oracleLoreAppendix;
+        if (canInplace) {
             await prepareInplace(job, instruction);
         } else {
             const { message, index } = appendFeedback(ctx, instruction, job);
@@ -593,9 +637,11 @@ ${quickText}`)
         }
         // Keep the native event/tool pipeline. CC uses the real swipe handler;
         // older/non-CC installations retain the ordinary-turn fallback.
-        job.route = routing.acquire({ ...settings() }, () => sameJob(job) && job.generating && !mvuBusy());
+        job.route = routing.acquire({ ...settings() },
+            data => sameJob(job) && job.generating && !mvuBusy() && !isForeignSettingsReady(data, job, getContext()));
         job.networkLabelAtStart = document.querySelector('#generation_network_status > [role="status"]');
         job.generating = true;
+        autoRewriteApi?.notify();
         setStatus(`${automatic ? '正在自动重写' : '正在重写'} · ${job.route.label}`);
         let last;
         try {
@@ -605,6 +651,7 @@ ${quickText}`)
             if (!job.stopRequested || !job.stoppedDraft || !sameJob(job)) throw error;
         } finally {
             job.generationFinished = true;
+            job.fateGuard?.release();
         }
         if (job.stopRequested && job.stoppedDraft) last = job.stoppedDraft;
         if (!sameJob(job)) throw new Error('重写已取消或聊天已变化');
@@ -649,10 +696,14 @@ ${quickText}`)
         if (!job.cancelled) console.error('[Auto Rewrite]', error);
     } finally {
         clearInplacePrompts(job);
+        job.fateGuard?.release();
         job.route?.release();
         job.notice?.finish(Boolean(job.completed && !job.cancelled && !job.stopRequested));
         showStaging();
         if (running === job) running = null;
+        autoRewriteApi?.notify(job.completed ? {
+            settled: { id: job.id, index: job.index, inplace: Boolean(job.inplace), automatic: Boolean(job.automatic) },
+        } : null);
         ui?.sync();
         ui?.refresh();
     }
@@ -676,6 +727,14 @@ export function enable() {
     installed = true;
     scheduler = createBackgroundScheduler(drainQueue);
     disposeAcuActivity = subscribeAcuActivity(() => { ui?.refresh(); queue(); });
+    disposeOracleActivity = subscribeOracleActivity(() => { ui?.refresh(); queue(); });
+    autoRewriteApi = installAutoRewriteApi(() => ({
+        installed,
+        auto: Boolean(settings().auto),
+        pendingIndex: pending ? pending.index : null,
+        imminentAutoIndex: imminentAutoIndex(),
+        running,
+    }));
     syncAcuState();
     globalThis[RUNTIME] = { disable };
     const { eventTypes: events } = getContext();
@@ -690,6 +749,7 @@ export function enable() {
         onAuto: value => {
             settings().auto = value; getContext().saveSettingsDebounced();
             if (!value) clearPending();
+            autoRewriteApi?.notify();
             if (!running) setStatus(value ? '等待下一次生成' : '自动重写已关闭');
         },
         onQuickChange: updateQuickDraft,
@@ -753,6 +813,7 @@ export function enable() {
             || message.is_user || message.is_system || !text?.trim() || text.trim() === '...') return;
         pending = { cycleId: cycle.id, key: cycle.key, index: Number(id), message, text, swipeId: message.swipe_id ?? 0 };
         cycle.notice ??= beginNotice();
+        autoRewriteApi?.notify();
         queue();
     });
     subscribe(events.GENERATION_ENDED, () => {
@@ -832,6 +893,7 @@ export function disable() {
     clearPending(); cycle = null;
     scheduler?.dispose(); scheduler = null;
     disposeAcuActivity?.(); disposeAcuActivity = null;
+    disposeOracleActivity?.(); disposeOracleActivity = null;
     disposeBackgroundDelays();
     document.removeEventListener('visibilitychange', resumeBackgroundWork);
     window.removeEventListener('pageshow', resumeBackgroundWork);
@@ -840,8 +902,10 @@ export function disable() {
         job.cancelled = true;
         running = null;
         clearInplacePrompts(job);
+        job.fateGuard?.release();
         if (job.generating) getContext().stopGeneration();
     }
+    autoRewriteApi?.uninstall(); autoRewriteApi = null;
     releaseAcuLease(settings(), saveSettings);
     const ctx = getContext();
     for (const [type, handler] of subscriptions.splice(0)) ctx.eventSource.removeListener(type, handler);
