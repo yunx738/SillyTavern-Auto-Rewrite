@@ -459,37 +459,37 @@ export function parsePlotOutlineSections(rawContent, meta = {}) {
             return matches;
         };
 
-        const headerParts = grabSections('当前章节|章节定位|世界状态快照|WORLD STATE|第.+?卷[：:]|第.+?篇[：:]|文学基因|LITERARY DNA');
+        const headerParts = grabSections('当前章节|章节定位|世界状态|WORLD STATE|第.+?卷[：:]|第.+?篇[：:]|文学基因|作品风格|LITERARY DNA');
         const beatParts = grabSections(
-            '必须触发事件|MUST|建议触发事件|SHOULD|世界自转推进表|WORLD CLOCK|热切入引信|HOT DROP|线索逻辑网|CLUE LOGIC|'
-            + '章节完结的硬性门槛|结局矩阵|ENDING MATRIX|十章推演节拍器|NARRATIVE BEATS|女主状态追踪|HEROINE METRICS|'
-            + '核心冲突与禁忌感|CORE TABOO|五卷战略规划|VOLUME ROADMAP|猎物图鉴与攻略顺序|HAREM ROADMAP|终极征服锚点|MACRO GOALS|宏观禁忌',
+            '必须触发|MUST|建议触发|SHOULD|世界自转|时间推进|WORLD CLOCK|热切入|开场切入|HOT DROP|线索|CLUE LOGIC|'
+            + '章节完结|完结条件|结局矩阵|ENDING MATRIX|十章|NARRATIVE BEATS|状态追踪|人物状态|关系进展|HEROINE METRICS|'
+            + '核心冲突|CORE TABOO|五卷|VOLUME ROADMAP|角色推进|攻略顺序|HAREM ROADMAP|目标锚点|终极征服|宏观目标|MACRO GOALS|宏观禁忌|注意事项|写作底线',
         );
         const gmParts = grabSections(
-            'GM专用|GM\\s*知识库|FORBIDDEN LAYER|禁止泄露给玩家视角|结局锁定逻辑总览|暗线[：:\\s]|UNDERCURRENT|秘密与物品栏|SECRETS|信息差',
+            'GM专用|GM\\s*知识库|幕后背景|未公开真相|FORBIDDEN LAYER|禁止泄露|结局锁定|暗线[：:\\s]|暗中发生|UNDERCURRENT|秘密|SECRETS|信息差',
         );
 
-        // Also capture inline 防速通锁 if embedded inside another heading
-        let antiSpeedrun = '';
-        const speedrunMatch = body.match(/防速通锁[：:]\s*([\s\S]*?)(?=\n[━─═]{4,}|\n##\s|$)/i);
-        if (speedrunMatch) {
-            antiSpeedrun = cleanOutlineChunk(speedrunMatch[1], 500);
+        // Also capture inline completion progress floor requirements if embedded inside another heading
+        let minProgressReq = '';
+        const progressMatch = body.match(/(?:最低推进要求|章节完结最低进度|防速通锁)[：:]\s*([\s\S]*?)(?=\n[━─═]{4,}|\n##\s|$)/i);
+        if (progressMatch) {
+            minProgressReq = cleanOutlineChunk(progressMatch[1], 500);
         }
 
         const chapterHeader = headerParts.map(s => `【${s.title}】${s.body}`).join('\n');
         const beatChunks = beatParts.map(s => `【${s.title}】\n${s.body}`);
-        if (antiSpeedrun && !beatChunks.some(chunk => chunk.includes('防速通锁'))) {
-            beatChunks.push(`【防速通锁】\n${antiSpeedrun}`);
+        if (minProgressReq && !beatChunks.some(chunk => chunk.includes(minProgressReq.slice(0, 16)))) {
+            beatChunks.push(`【章节完结前的最低推进要求】\n${minProgressReq}`);
         }
         const mustBeats = beatChunks.join('\n\n')
             || (!chapterHeader && !gmParts.length ? cleanOutlineChunk(body, 1400) : '');
         const gmHidden = gmParts.map(s => `【${s.title}】${s.body}`).join('\n');
 
         const kindLabel = lowerTag === 'arc_outline'
-            ? '分篇宏观战略大纲'
+            ? '长篇阶段规划大纲'
             : lowerTag === 'volume_outline'
-                ? '分卷剧情推演大纲'
-                : '当前章节剧情大纲';
+                ? '分卷剧情大纲'
+                : '当前章节大纲';
 
         return {
             bookName: meta.bookName || '',
@@ -676,7 +676,7 @@ export async function buildOracleLoreFeedback(ctx, { draftText = '', fateDirecto
 
     const sections = [];
 
-    // 1. Beat fidelity & anti-subplot-drift across <arc_outline>, <volume_outline>, <plot_outline>
+    // 1. Outline adherence & avoiding unrelated new subplots across <arc_outline>, <volume_outline>, <plot_outline>
     const beatLines = [];
     for (const guide of plotGuides) {
         const tagBadge = guide.tagName ? `<${guide.tagName}>` : '';
@@ -685,76 +685,75 @@ export async function buildOracleLoreFeedback(ctx, { draftText = '', fateDirecto
             guide.comment ? `「${guide.comment}」` : '',
             tagBadge,
         ].filter(Boolean).join(' ');
-        if (guide.chapterHeader) beatLines.push(`- ${label}定位：${guide.chapterHeader.replace(/\n+/g, ' / ')}`);
-        if (guide.mustBeats) beatLines.push(`- ${label}核心推进/锁与禁忌：\n${guide.mustBeats}`);
+        if (guide.chapterHeader) beatLines.push(`- ${label}章节范围：${guide.chapterHeader.replace(/\n+/g, ' / ')}`);
+        if (guide.mustBeats) beatLines.push(`- ${label}当前阶段情节安排：\n${guide.mustBeats}`);
         if (guide.gmHidden) {
-            beatLines.push(`- ${label}幕后暗线与信息差（GM专用/禁泄密层：仅供校准NPC真实动机与投放极微弱环境涟漪，绝对禁止在主视角旁白或未知情角色口中直接透露真相）：${guide.gmHidden.replace(/\n+/g, ' ')}`);
+            beatLines.push(`- ${label}幕后背景与信息差（仅供理解人物动机，以及在环境描写中自然带过极细微的迹象；不要在主视角旁白或不知情人物的台词中直接点破真相）：${guide.gmHidden.replace(/\n+/g, ' ')}`);
         }
     }
     if (oracleGuidance) {
-        beatLines.push(`- 故事神谕当前引导（${oracleGuidance.kind}${oracleGuidance.intensity ? ` · ${oracleGuidance.intensity}` : ''}）：${oracleGuidance.directive}`);
+        beatLines.push(`- 故事神谕当前剧情引导（${oracleGuidance.kind}${oracleGuidance.intensity ? ` · ${oracleGuidance.intensity}` : ''}）：${oracleGuidance.directive}`);
     }
     if (fdCue) {
-        beatLines.push(`- 本轮命运织机锁定裁决（保持与初稿同一骰点与导演节拍，勿重掷或偏离）：\n${fdCue}`);
+        beatLines.push(`- 本轮行动与事件判定结果（重写时请沿用与初稿一致的判定结果与事件走向，不要重新改判）：\n${fdCue}`);
     }
-    beatLines.push('- 节拍保真原则：上方大纲节点（含必触发事件、世界自转推进表T节点、防速通锁、十章节拍器与五卷蓝图）及导演引导属于本轮既定编排锚点。初稿中凡贴合当前节拍的事件推进，重写时必须保留并写得更自然扎实，绝不可将其误判为“事先排练”而删改偏航；若初稿偏离了当前节拍则应自然拉回。保留初稿中自然鲜活的生活化细节，严禁在重写时节外生枝乱开新支线。');
-    sections.push(`1. 【大纲节拍保真与禁乱开新剧情】\n${beatLines.join('\n')}`);
+    beatLines.push('- 衔接要求：以上大纲安排与剧情引导属于本轮已经确定的故事方向。初稿中符合当前阶段安排的情节推进应当保留，并写得更加自然可信，不要把它们误当成“刻意排练”而删掉或改往别的方向；如果初稿偏离了当前阶段的大纲安排，请在重写时自然拉回。保留初稿中自然鲜活的生活细节，不要在重写时凭空开启无关的新支线。');
+    sections.push(`1. 【遵循当前大纲安排，不要另起无关支线】\n${beatLines.join('\n')}`);
 
-    // 2. Character anti-OOC, epistemic boundary & player-character trait protection
-    const oocLines = [
-        '- 角色言行、情绪转折与博弈反应必须严格立于角色卡与原著既定性格、社会地位智商、经历与当下处境（含亲密/高压戏份亦须延续原有性格与具体内心念头），严禁退化为刻板性格标签、降智倒贴、工具人助攻、辩论赛式台词或无依据媚{{user}}/贬低配角套路。',
-        '- 玩家角色特质保护与自主权红线：严禁凭空编造“玩家角色自身能力失控、力量暴走反噬、体质泄露招灾”等廉价内部恶意冲突（除非用户或既定设定明确要求），困境与阻力只能来自外部局势与NPC真实利益碰撞；严禁替玩家角色擅自预设未授权的言行与重大抉择。',
+    // 2. Character consistency, knowledge limits & player-character autonomy
+    const charLines = [
+        '- 人物的言行、态度变化与互动方式必须符合角色卡和原作设定中的性格、经历、身份分寸与当下处境（包括亲密或紧张情节中也要延续人物原本的说话习惯与具体想法），不要把人物写成单一的性格标签，不要让人物失去应有的判断力与分寸、无缘无故示好或过早顺从，不要写成句句争辩的对话，也不要无依据讨好{{user}}或刻意贬低其他人物。',
+        '- 保护玩家角色设定与自主权：不要凭空编造“玩家角色自身能力失控、力量反噬、特殊体质泄露招灾”这类来自玩家角色内部的生硬危机（除非用户或既有设定明确要求），故事中的阻碍与冲突应当来自外部处境与人物之间的真实利益分歧；不要替玩家角色擅自决定未经用户表示的言行与选择。',
     ];
     if (maxOrder !== null && maxOrder > 0) {
-        oocLines.push(`- 阶段认知上限（${orderLabel} <= ${maxOrder}）：所有在场角色（含主角与NPC）绝不可未卜先知地知晓或暗示超过 ${orderLabel} ${maxOrder} 的未发生事件与幕后真相。`);
+        charLines.push(`- 人物当前的已知范围（当前进度不超过 ${orderLabel} ${maxOrder}）：所有在场人物（包括主角与其他角色）只知道当前阶段及以前已经发生的事，不要让任何人物提前知晓或暗示 ${orderLabel} ${maxOrder} 之后才会揭晓的隐情与后续发展。`);
     }
-    sections.push(`2. 【角色性格防 OOC、玩家特质保护与认知边界】\n${oocLines.join('\n')}`);
+    sections.push(`2. 【贴合人物原有性格、已知范围与玩家角色自主权】\n${charLines.join('\n')}`);
 
-    // 3. Anti-premature famous scenes, temporal gate & multi-POV canon fidelity
+    // 3. Stage progression boundary, non-contradiction with later plot & multi-POV canon fidelity
     const gateLines = [];
     if (unlockedSummary) {
-        gateLines.push(`- 当前已解锁原著阶段参考：${unlockedSummary}`);
+        gateLines.push(`- 当前已发生的原作阶段背景：${unlockedSummary}`);
     }
     if (maxOrder !== null && maxOrder > 0) {
-        gateLines.push(`- 时序门控铁律（当前解锁上限：${orderLabel} <= ${maxOrder}）：严格停留在当前时间跨度与场景边界内推进过渡，绝对禁止为了凑戏剧高潮而偷懒把后期未解锁的原著名场面、重大揭秘或终局冲突提前搬运到本轮上演！`);
+        gateLines.push(`- 当前进度上限（${orderLabel} <= ${maxOrder}）：请严格停留在当前章节的时间与场景范围内展开过渡情节，不要为了追求戏剧冲突，把 ${orderLabel} ${maxOrder} 之后才会出现的原作重要场面、关键转折或秘密揭晓提前写进本轮正文。`);
     } else {
-        gateLines.push('- 防抢跑铁律：严格停留在当前场景与章节时间跨度内，严禁为了凑高潮而偷懒提前搬运后期名场面或跨阶段快进关系。');
+        gateLines.push('- 循序推进要求：请停留在当前场景与章节时间范围内扎实展开，不要为了追求戏剧冲突而把后期才会出现的重要情节提前搬到本轮，也不要跨阶段快进人物关系。');
     }
     if (lookaheadAnchors.length) {
         const formattedAnchors = lookaheadAnchors.slice(0, 5)
-            .map(a => `  · [${orderLabel} ${a.order}] ${a.title}${a.preconditionHint ? `（仅允许前置铺垫：${a.preconditionHint}）` : ''}`)
+            .map(a => `  · [${orderLabel} ${a.order}] ${a.title}${a.preconditionHint ? `（可做的自然铺垫：${a.preconditionHint}）` : ''}`)
             .join('\n');
-        gateLines.push(`- 后续锁定前瞻锚点（严禁在本轮提前触发，仅允许顺势铺垫前置条件）：\n${formattedAnchors}`);
+        gateLines.push(`- 后续章节才会发生的情节（本章不要提前写出，仅可在不点破的前提下做自然的前置铺垫）：\n${formattedAnchors}`);
     }
     if (futureInvariants.length) {
         const formattedInv = futureInvariants.slice(0, 6).map(item => `  · ${item}`).join('\n');
-        gateLines.push(`- 后续剧情零冲突红线（严禁写出违背以下前提的情节）：\n${formattedInv}`);
+        gateLines.push(`- 避免与后续剧情冲突（重写时不要写出违背以下事实的情节）：\n${formattedInv}`);
     }
-    gateLines.push('- 多视角原著还原与蝴蝶效应裁决：涉及原著既定情节（尤指{{user}}不在场的多视角/场外脉络）且{{user}}此前并未实质改变因果前提时，必须忠实还原原著脉络与角色自身抉择，绝不无故删改或强行围着{{user}}转；仅当{{user}}已确凿改变前置因果时，才按角色本性推演合理的蝴蝶效应。');
-    sections.push(`3. 【严禁提前触发后期名场面·防冲突与多视角还原】\n${gateLines.join('\n')}`);
+    gateLines.push('- 原作多视角情节与因果变化：遇到原作既有的情节（尤其是{{user}}不在场的多视角或场外事件），只要{{user}}此前没有实质改变事件的起因与前提条件，就应如实呈现原作的事件脉络与人物各自的选择，不要无故删改或强行让所有事情围着{{user}}转；只有当{{user}}确实改变了前置条件时，才顺着人物原本的性格推演合理的后续变化。');
+    sections.push(`3. 【把握当前剧情进度，不与后续情节冲突，如实呈现多视角脉络】\n${gateLines.join('\n')}`);
 
-    // 4. Author style & plot isomorphism priority, <pre> angle-bracket safety & <so_seq> tag preservation
+    // 4. Original author writing style, natural language & tag format rules
     const styleLines = [];
     if (proseStyle || stylePlotCouplingText || workTitle) {
         const header = workTitle
             ? `《${workTitle}》${authorName ? `（原作者：${authorName}）` : ''}`
-            : '当前作品原著';
-        styleLines.push(`- 原著文风与剧情同构保真（最高文风优先级）：重写稿的叙事腔调、句式呼吸、对话与旁白配比、心理描写质感及事件尺度必须贴合${header}的真实叙事语法${proseStyle ? `——${proseStyle}` : ''}。`);
+            : '当前作品原作';
+        styleLines.push(`- 以原作者写作风格为准：重写稿的叙述语气、句式节奏、对话与旁白比重、心理描写方式以及事件规模，应当贴合${header}原本的写法${proseStyle ? `——${proseStyle}` : ''}。`);
         if (stylePlotCouplingText) {
-            styleLines.push(`- 本作文风—剧情耦合特征：${stylePlotCouplingText}`);
+            styleLines.push(`- 本作写法与情节安排的配合特点：${stylePlotCouplingText}`);
         }
-        styleLines.push('- 文风即剧情机制保护（反机械极简）：文风与剧情推进机制强绑定。当原作属于强第一人称内心独白/吐槽解构、潜台词试探、“读空气”或微日常张力流派（如《春物》式叙事）时，主角特有的迂回独白、自嘲比喻、言不由衷的插科打诨以及“看破不说破”的留白停顿本身就是核心剧情载体——若与通用修改意见中的“精简心理活动 / 删减比喻修饰 / 不赋予普通停顿与眼神深意”冲突，一律以原作者文风与潜台词机制为最高优先级（只剔除虚假的AI套话、监控式机械微动作与无依据媚{{user}}，严禁把潜台词拉扯与窗户纸改写成直白摊牌，也严禁把标志性独白削成干瘪现代白描）！');
+        styleLines.push('- 保留与文风一体的叙事特色：当作品本身依靠细腻的第一人称内心活动、察言观色、顾及现场气氛或言外之意来推动情节时（例如《春物》这类作品），人物迂回的自嘲想法、借玩笑掩饰真心的对话以及看破不说破的停顿留白本身就是情节的核心——如果与通用修改意见中“减少心理活动、删减比喻修饰、不要给普通停顿赋予含义”的建议不一致，一律以本作原作者的写法为准（只删去虚假的套话、机械拆解的细微动作与无依据讨好{{user}}的内容，不要把未说破的心思强行改写成直接挑明，也不要把人物标志性的内心活动删成干瘪的直白叙述）。');
     }
+    styleLines.push('- 自然用语要求：正文与审稿分析使用贴合故事背景的自然语言，避免出现网络黑话、圈层术语或评论腔套话（除非角色自身设定原本就使用这类词汇）。');
     const usesPreBlock = /<pre\b/i.test(feedbackText);
     if (usesPreBlock || plotGuides.length || seqPulse) {
-        styleLines.push('- 解析与正则安全铁律：若本轮输出包含 <pre>...</pre> 审稿分析，在 pre 标签内部严禁出现任何尖括号 < 或 >（提及 plot_outline、volume_outline、arc_outline、so_seq、UpdateVariable 等标签或区块名时一律只写纯字母或中文名），严防污染标签提取与显示正则。');
+        styleLines.push('- 标签解析注意事项：如果本轮输出包含 <pre>...</pre> 审稿分析，在 pre 标签内部不要出现任何尖括号 < 或 >（提到 plot_outline、volume_outline、arc_outline、so_seq、UpdateVariable 等标签或区块名称时一律只写纯字母或中文名），以免干扰标签提取与页面显示。');
     }
     if (seqPulse) {
-        styleLines.push(`- 落拍感应标签保留约定：当前启用了故事神谕序列落拍协议，请在新正文最末尾按系统要求原样保留并如实输出单行 <so_seq>拍=… 码=… 状态=…</so_seq> 标签${seqPulse.sampleTag ? `（参考初稿标签格式：${seqPulse.sampleTag.replace(/[<>]/g, '')}，重写后须带完整 so_seq 闭合标签）` : ''}，切勿当作正文外废话省略。`);
+        styleLines.push(`- 保留末尾进度状态标签：当前开启了故事神谕的序列进度记录功能，请在新正文最末尾按系统要求原样保留并如实输出一行 <so_seq>拍=… 码=… 状态=…</so_seq> 标签${seqPulse.sampleTag ? `（可参照初稿标签格式：${seqPulse.sampleTag.replace(/[<>]/g, '')}，输出时保留完整闭合的 so_seq 标签）` : ''}，不要把它当成正文以外的多余内容删去。`);
     }
-    if (styleLines.length) {
-        sections.push(`4. 【原作者文风对齐与标签安全规范】\n${styleLines.join('\n')}`);
-    }
+    sections.push(`4. 【贴合原作者写作风格、语言自然度与标签格式要求】\n${styleLines.join('\n')}`);
 
-    return `\n\n【剧情编排·角色防OOC·时序边界与原著文风对齐（重写硬约束）】\n${sections.join('\n\n')}`;
+    return `\n\n【剧情阶段、人物设定与原作者文风参考（重写时请一并遵守）】\n${sections.join('\n\n')}`;
 }

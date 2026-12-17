@@ -611,19 +611,20 @@ test('buildOracleLoreFeedback composes LoreCodex temporal gate, author style, St
         feedbackText: '先用<pre>...</pre>分析',
     });
 
-    assert.match(composed, /【剧情编排·角色防OOC·时序边界与原著文风对齐（重写硬约束）】/);
+    assert.match(composed, /【剧情阶段、人物设定与原作者文风参考（重写时请一并遵守）】/);
     assert.match(composed, /剧情指导2/);
     assert.match(composed, /与老铁匠核对旧徽章暗语/);
-    assert.match(composed, /GM专用\/禁泄密层/);
-    assert.match(composed, /玩家角色特质保护与自主权红线/);
+    assert.match(composed, /幕后背景与信息差/);
+    assert.match(composed, /保护玩家角色设定与自主权/);
     assert.match(composed, /第2拍：在茶馆暗语交接中试探老铁匠口风/);
     assert.match(composed, /章节序 <= 4/);
     assert.match(composed, /第五章·钟楼密约/);
     assert.match(composed, /副官雷恩在第六章前必须保持盟友表象且存活/);
     assert.match(composed, /《灰烬星港编年史》（原作者：林雾）/);
     assert.match(composed, /冷硬派太空歌剧笔触/);
-    assert.match(composed, /在 pre 标签内部严禁出现任何尖括号 < 或 >/);
+    assert.match(composed, /在 pre 标签内部不要出现任何尖括号 < 或 >/);
     assert.match(composed, /<so_seq>拍=… 码=… 状态=…<\/so_seq>/);
+    assert.match(composed, /避免出现网络黑话、圈层术语或评论腔套话/);
 
     // 3. Fallback when LoreCodexAPI is absent: reads ALL enabled multi-tier outlines (<arc_outline>, <volume_outline>, Sandbox <plot_outline>)
     cleanupGlobals();
@@ -644,9 +645,9 @@ test('buildOracleLoreFeedback composes LoreCodex temporal gate, author style, St
 涵盖范围: 卷1 - 卷5
 ## 📖 五卷战略规划 (VOLUME ROADMAP)
 • 【卷一】(潜入与蛰伏): 熟悉灰烬港规则，获取初始筹码。
-## ⚠️ 宏观禁忌 (剧情保障底线)
-• 严禁降智: 高层角色必须保持城府与矜持。
-• 严禁过早大和谐: 卷五前保持阵营信息差。
+## ⚠️ 写作注意事项 (剧情保障底线)
+• 保持人物判断力: 高层角色必须保持城府与分寸。
+• 保持阵营信息差: 卷五前各方势力维持各自立场与秘密。
 </arc_outline>`,
                 },
                 {
@@ -656,9 +657,9 @@ test('buildOracleLoreFeedback composes LoreCodex temporal gate, author style, St
                     content: `<volume_outline>
 ## 📚 第1卷：锈铁暗流
 定位: 约10章 (当前位于：第2章)
-## 📊 女主状态追踪 (HEROINE METRICS)
-• 目标女主: 芙拉米尔（保持审慎戒备，切忌过快顺从）
-## 🗺️ 十章推演节拍器 (NARRATIVE BEATS)
+## 📊 人物状态与关系进展 (HEROINE METRICS)
+• 核心人物: 芙拉米尔（保持审慎戒备，不要过快顺从）
+## 🗺️ 十章推进安排 (NARRATIVE BEATS)
 ◆ 阶段一：日常伪装与破绽 (约第1-2章) - 维持表面委托关系
 ## 🔒 秘密与物品栏 (SECRETS & INVENTORY)
 • 关键道具: 加密星图芯片
@@ -680,14 +681,14 @@ test('buildOracleLoreFeedback composes LoreCodex temporal gate, author style, St
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 | T1 | 21:30 | 东门巡卫换岗封锁 | 世界自动 | 老铁匠锁门烧毁账册 | 巷口火光与烟味 |
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-## 第一部分：章节完结的硬性门槛
+## 第一部分：章节完结条件
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-门槛A: T5发生
-防速通锁:
+条件A: T5发生
+最低推进要求:
   □ 世界时间至少推进到第1夜23:00之后
   □ 至少2个NPC自主推进节点已触发
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-## 🕳️ 暗线：潜流事件链（UNDERCURRENT EVENT CHAIN）
+## 🕳️ 暗线：暗中发生的事件（UNDERCURRENT EVENT CHAIN）
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 | U1 | 21:45 | 审判庭密探潜入钟楼（GM专用） | 屋檐滴水声骤停一瞬 |
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -706,7 +707,7 @@ test('buildOracleLoreFeedback composes LoreCodex temporal gate, author style, St
     assert.equal(fallbackComposed.includes('已停用旧章'), false);
     assert.match(fallbackComposed, /<arc_outline>/);
     assert.match(fallbackComposed, /星港权柄篇/);
-    assert.match(fallbackComposed, /严禁过早大和谐/);
+    assert.match(fallbackComposed, /保持阵营信息差/);
     assert.match(fallbackComposed, /<volume_outline>/);
     assert.match(fallbackComposed, /芙拉米尔（保持审慎戒备/);
     assert.match(fallbackComposed, /阶段一：日常伪装与破绽/);
@@ -714,13 +715,14 @@ test('buildOracleLoreFeedback composes LoreCodex temporal gate, author style, St
     assert.match(fallbackComposed, /<plot_outline>/);
     assert.match(fallbackComposed, /雨夜追踪/);
     assert.match(fallbackComposed, /东门巡卫换岗封锁/);
-    assert.match(fallbackComposed, /防速通锁/);
+    assert.match(fallbackComposed, /最低推进要求/);
+    assert.match(fallbackComposed, /世界时间至少推进到第1夜23:00之后/);
     assert.match(fallbackComposed, /审判庭密探潜入钟楼/);
     assert.match(fallbackComposed, /议会副官借刀杀人/);
     assert.match(fallbackComposed, /保持悬疑压迫感，不要提前和盘托出/);
-    assert.match(fallbackComposed, /能力失控、力量暴走反噬/);
+    assert.match(fallbackComposed, /能力失控、力量反噬/);
 
-    // 4. Oregairu (《春物》) style-plot coupling: protects 1st-person twisted monologue, reading-the-air pauses, and subtext window-paper against generic minimalist rules
+    // 4. Oregairu (《春物》) style-and-plot unity: protects 1st-person inner thoughts, reading social atmosphere, and unspoken subtext against generic minimalist rules
     ctx.extensionPrompts = {};
     delete globalThis.TavernHelper;
     globalThis.LoreCodexAPI = {
@@ -735,17 +737,17 @@ test('buildOracleLoreFeedback composes LoreCodex temporal gate, author style, St
                 orderLabel: '卷序',
                 unlockedStageSummary: '侍奉部京都修学旅行前夕，表面维持日常委托，实则三人都在回避关系裂痕。',
                 lookaheadAnchors: [
-                    { order: 8, title: '第八卷·学生会选举与真物独白', preconditionHint: '保持看破不说破的脆弱平衡，严禁提前摊牌哭诉' },
+                    { order: 8, title: '第八卷·学生会选举', preconditionHint: '保持看破不说破的脆弱平衡，不要提前挑明矛盾哭诉' },
                 ],
-                futureInvariants: ['侍奉部尚未公开决裂，真物诉求尚未在三人面前捅破'],
+                futureInvariants: ['侍奉部尚未公开决裂，核心诉求尚未在三人面前直接挑明'],
             },
             authorStyle: {
                 source: 'derived',
                 workTitle: '我的青春恋爱物语果然有问题',
                 authorName: '渡航',
-                outlineMandateText: '春物式微日常潜台词叙事大纲规范',
-                proseDigestText: '第一人称高密度自嘲吐槽独白与轻快毒舌冷幽默对话交织，日常微事件（罐装咖啡、泡茶停顿、群聊已读）承载核心人际张力。',
-                stylePlotCouplingText: '强第一人称迂回独白即剧情本体；事件尺度锚定部室微日常与社交空气变化；坚持“读空气”与潜台词试探，严禁在转折点前直白捅破窗户纸。',
+                outlineMandateText: '以日常小事与言外之意推进人物关系',
+                proseDigestText: '第一人称细腻自嘲的内心活动与轻快冷幽默对话穿插，日常小事（罐装咖啡、泡茶时的停顿、群聊已读）承载人物关系张力。',
+                stylePlotCouplingText: '第一人称迂回的内心活动本身就是推进情节的主要方式；事件规模以活动室日常小事与现场气氛变化为主；人物习惯察言观色、借玩笑掩饰真心，在转折点到来前不要把未说破的心思直接挑明。',
             },
             activePlotGuide: null,
         }),
@@ -756,15 +758,20 @@ test('buildOracleLoreFeedback composes LoreCodex temporal gate, author style, St
         feedbackText: '不要强行思考，不要为普通的停顿赋予深层含义',
     });
     assert.match(oregairuComposed, /《我的青春恋爱物语果然有问题》（原作者：渡航）/);
-    assert.match(oregairuComposed, /原著文风与剧情同构保真/);
-    assert.match(oregairuComposed, /强第一人称迂回独白即剧情本体/);
-    assert.match(oregairuComposed, /读空气/);
+    assert.match(oregairuComposed, /以原作者写作风格为准/);
+    assert.match(oregairuComposed, /第一人称迂回的内心活动本身就是推进情节的主要方式/);
+    assert.match(oregairuComposed, /察言观色/);
     assert.match(oregairuComposed, /看破不说破/);
-    assert.match(oregairuComposed, /严禁把潜台词拉扯与窗户纸改写成直白摊牌/);
-    assert.match(oregairuComposed, /严禁把标志性独白削成干瘪现代白描/);
+    assert.match(oregairuComposed, /不要把未说破的心思强行改写成直接挑明/);
+    assert.match(oregairuComposed, /不要把人物标志性的内心活动删成干瘪的直白叙述/);
+
+    // Strict zero-jargon assertion on generated prompt
+    for (const banned of ['OOC', '同构', '耦合', '门控', '叙事语法', 'Zone A', 'Zone B', '剥洋葱', '压舱石', '织招', '读空气', '直球', '狗血', '降智', '倒贴', '白给', '抢跑']) {
+        assert.equal(oregairuComposed.includes(banned), false, `Prompt must not contain jargon: ${banned}`);
+    }
 });
 
-test('bundledFeedbackVersion=3 adds selectable canon anti-OOC 5-step preset without overwriting user feedback entries', async t => {
+test('bundledFeedbackVersion=3 adds selectable plain-Chinese 5-step preset without overwriting user feedback entries or using jargon', async t => {
     t.after(() => { disable(); cleanupGlobals(); });
     disable();
     cleanupGlobals();
@@ -796,13 +803,18 @@ test('bundledFeedbackVersion=3 adds selectable canon anti-OOC 5-step preset with
     assert.equal(store.feedbackEntries[0].content, '保持古龙式短句留白。');
     assert.equal(store.feedbackEntries[0].enabled, true);
 
-    const added = store.feedbackEntries.find(e => e.name === '原著防抢跑·角色防OOC五步精修版');
-    assert.ok(added, 'New bundled canon anti-OOC 5-step preset must be registered');
+    const added = store.feedbackEntries.find(e => e.name === '贴合原作剧情与人物五步修改意见');
+    assert.ok(added, 'New bundled 5-step preset must be registered');
     assert.equal(added.enabled, false, 'New bundled preset must default to disabled so existing user setups never change unexpectedly');
     assert.match(added.content, /<pre>\.\.\.<\/pre>/);
-    assert.match(added.content, /严禁出现任何尖括号/);
-    assert.match(added.content, /严禁偷懒提前搬运后期名场面/);
+    assert.match(added.content, /不要出现任何尖括号/);
+    assert.match(added.content, /原作后期才会出现的重要情节/);
     assert.match(added.content, /多视角/);
+    assert.match(added.content, /避免出现网络黑话、圈层术语或评论腔套话/);
+    for (const banned of ['OOC', '同构', '耦合', '门控', '叙事语法', 'Zone A', 'Zone B', '剥洋葱', '压舱石', '织招', '读空气', '直球', '狗血', '降智', '倒贴', '白给', '抢跑', '工具人', '名场面']) {
+        assert.equal(added.content.includes(banned), false, `Bundled preset must not contain jargon: ${banned}`);
+        assert.equal(added.name.includes(banned), false, `Bundled preset title must not contain jargon: ${banned}`);
+    }
 
     assert.equal(stripOraclePromptArtifacts('正文段落\n\n<!--so-theater:chat:1-->\n```html\n<b>x</b>\n```\n<!--/so-theater-->'), '正文段落');
 });
