@@ -49,6 +49,15 @@ export function getStoryOracleApi() {
     return null;
 }
 
+export function getStoryOracleOutlineApi() {
+    for (const win of getWindowCandidates()) {
+        try {
+            if (win.StoryOracleOutlineAPI && typeof win.StoryOracleOutlineAPI === 'object') return win.StoryOracleOutlineAPI;
+        } catch { /* ignore */ }
+    }
+    return null;
+}
+
 function getTavernHelper() {
     for (const win of getWindowCandidates()) {
         try {
@@ -623,6 +632,17 @@ export async function buildOracleLoreFeedback(ctx, { draftText = '', fateDirecto
         const g = loreCtx.activePlotGuide;
         if (g.content) plotGuides.push(...parsePlotOutlineSections(g.content, g));
         else if (g.chapterHeader || g.mustBeats || g.gmHidden) plotGuides.push(g);
+    }
+    if (!plotGuides.length) {
+        try {
+            const directGuides = getStoryOracleOutlineApi()?.getActivePlotGuides?.();
+            if (Array.isArray(directGuides) && directGuides.length) {
+                for (const item of directGuides) {
+                    if (item?.content) plotGuides.push(...parsePlotOutlineSections(item.content, item));
+                    else if (item?.chapterHeader || item?.mustBeats || item?.gmHidden) plotGuides.push(item);
+                }
+            }
+        } catch { /* ignore */ }
     }
     if (!plotGuides.length) {
         plotGuides = await readFallbackActivePlotGuides(ctx);

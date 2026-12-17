@@ -16,6 +16,7 @@ function cleanupGlobals() {
     delete globalThis.AutoCardUpdaterAPI;
     delete globalThis.LoreCodexAPI;
     delete globalThis.StoryOracleAPI;
+    delete globalThis.StoryOracleOutlineAPI;
     delete globalThis.TavernHelper;
     delete globalThis.TavernHelper_API_ACU;
 }
@@ -817,4 +818,32 @@ test('bundledFeedbackVersion=3 adds selectable plain-Chinese 5-step preset witho
     }
 
     assert.equal(stripOraclePromptArtifacts('正文段落\n\n<!--so-theater:chat:1-->\n```html\n<b>x</b>\n```\n<!--/so-theater-->'), '正文段落');
+});
+
+test('buildOracleLoreFeedback reads active outlines directly from StoryOracleOutlineAPI when LoreCodexAPI is absent', async t => {
+    t.after(() => cleanupGlobals());
+    cleanupGlobals();
+
+    const ctx = resetMockStHost({ name2: '雪之下雪乃' });
+    globalThis.StoryOracleOutlineAPI = {
+        version: 1,
+        getActivePlotGuides: () => [
+            {
+                bookName: '雪之下雪乃-剧情指导',
+                comment: '剧情指导3',
+                tagName: 'plot_outline',
+                content: `<plot_outline>
+## 📍 当前章节
+章节名: 放学后的侍奉部委托
+## 🎯 必须触发事件（MUST）
+| M1 | 讨论文化祭预算 | 在茶香与沉默中互相试探真实想法 | 无 | 成功 |
+</plot_outline>`,
+            },
+        ],
+    };
+
+    const composed = await buildOracleLoreFeedback(ctx, { draftText: '初稿', feedbackText: '请重写' });
+    assert.match(composed, /剧情指导3/);
+    assert.match(composed, /放学后的侍奉部委托/);
+    assert.match(composed, /在茶香与沉默中互相试探真实想法/);
 });
