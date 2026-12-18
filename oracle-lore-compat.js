@@ -607,20 +607,28 @@ export async function buildOracleLoreFeedback(ctx, { draftText = '', fateDirecto
 
     let loreCtx = null;
     const loreApi = getLoreCodexApi();
+    // 当前角色卡在故事神谕·大纲版里关闭了「检索原作」（例如只参考灵感小说的原创卡）时，
+    // 绝不把原作时间线、世界设定或文风当作本卡设定注入重写提示词。
+    let canonOff = false;
     try {
-        loreCtx = loreApi?.getRewriteContext?.() ?? null;
-        if (loreCtx && loreCtx.enabled === false) loreCtx = null;
-    } catch (error) {
-        console.warn('[Auto Rewrite] LoreCodexAPI.getRewriteContext failed', error);
+        canonOff = getStoryOracleOutlineApi()?.getLoreModes?.()?.enableCanonLookup === false;
+    } catch { /* ignore */ }
+    if (!canonOff) {
+        try {
+            loreCtx = loreApi?.getRewriteContext?.() ?? null;
+            if (loreCtx && loreCtx.enabled === false) loreCtx = null;
+        } catch (error) {
+            console.warn('[Auto Rewrite] LoreCodexAPI.getRewriteContext failed', error);
+        }
     }
 
     let lastRetrieval = null;
-    if (!loreCtx && loreApi) {
+    if (!canonOff && !loreCtx && loreApi) {
         try {
             lastRetrieval = loreApi.getLastRetrieval?.() ?? null;
         } catch { /* ignore */ }
     }
-    const fallbackLore = !loreCtx ? readFallbackLorePrompt(ctx) : null;
+    const fallbackLore = !canonOff && !loreCtx ? readFallbackLorePrompt(ctx) : null;
 
     let plotGuides = [];
     if (Array.isArray(loreCtx?.activePlotGuides) && loreCtx.activePlotGuides.length) {

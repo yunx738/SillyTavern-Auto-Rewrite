@@ -847,3 +847,43 @@ test('buildOracleLoreFeedback reads active outlines directly from StoryOracleOut
     assert.match(composed, /放学后的侍奉部委托/);
     assert.match(composed, /在茶香与沉默中互相试探真实想法/);
 });
+
+test('buildOracleLoreFeedback ignores canon timeline/style/progress when this card switched 检索原作 off, but still follows active outlines', async t => {
+    t.after(() => cleanupGlobals());
+    cleanupGlobals();
+
+    const ctx = resetMockStHost({ name2: '原创角色' });
+    ctx.extensionPrompts.lorecodex_context = { value: '《某名作》进度序<=9 防剧透' };
+    globalThis.LoreCodexAPI = {
+        getRewriteContext: () => ({
+            schemaVersion: 1,
+            enabled: true,
+            corpusName: '某名作',
+            temporalGate: { maxOrder: 9, orderLabel: '章节序', futureInvariants: ['名作里的某人在第十章前必须存活'] },
+            authorStyle: { workTitle: '某名作', authorName: '某作者', proseDigestText: '名作文风摘要' },
+        }),
+        getLastRetrieval: () => ({ skip: false, snapshot: { corpus_name: '某名作', max_order: 9, guide: '名作阶段摘要' } }),
+    };
+    globalThis.StoryOracleOutlineAPI = {
+        version: 1,
+        getLoreModes: () => ({ enableCanonLookup: false, enableInspirationLookup: true, inspirationCorpusIds: ['b1'] }),
+        getActivePlotGuides: () => [{
+            comment: '剧情指导2',
+            tagName: 'plot_outline',
+            content: '<plot_outline>\n## 📍 当前章节\n章节名: 原创章节\n## 🎯 必须触发事件（MUST）\n| M1 | 清晨出门 | 在门口遇到邻居 | 无 | 成功 |\n</plot_outline>',
+        }],
+    };
+
+    const off = await buildOracleLoreFeedback(ctx, { draftText: '初稿', feedbackText: '请重写' });
+    assert.match(off, /原创章节/);
+    assert.match(off, /在门口遇到邻居/);
+    for (const leaked of ['某名作', '名作文风摘要', '某作者', '名作里的某人', '名作阶段摘要', '章节序 <= 9']) {
+        assert.equal(off.includes(leaked), false, `canon-off card must not receive: ${leaked}`);
+    }
+
+    // Switch canon back on: the same sources are used again
+    globalThis.StoryOracleOutlineAPI.getLoreModes = () => ({ enableCanonLookup: true, enableInspirationLookup: false, inspirationCorpusIds: [] });
+    const on = await buildOracleLoreFeedback(ctx, { draftText: '初稿', feedbackText: '请重写' });
+    assert.match(on, /某名作/);
+    assert.match(on, /名作里的某人在第十章前必须存活/);
+});
