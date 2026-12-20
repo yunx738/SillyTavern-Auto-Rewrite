@@ -470,7 +470,7 @@ export function parsePlotOutlineSections(rawContent, meta = {}) {
 
         const headerParts = grabSections('当前章节|章节定位|世界状态|WORLD STATE|第.+?卷[：:]|第.+?篇[：:]|文学基因|作品风格|LITERARY DNA');
         const beatParts = grabSections(
-            '必须触发|MUST|建议触发|SHOULD|世界自转|时间推进|WORLD CLOCK|热切入|开场切入|HOT DROP|线索|CLUE LOGIC|'
+            '必须触发|MUST|中间可发生|过渡情节|过渡事件|互动切口|互动|建议触发|SHOULD|世界自转|时间推进|WORLD CLOCK|热切入|开场切入|HOT DROP|线索|CLUE LOGIC|'
             + '章节完结|完结条件|结局矩阵|ENDING MATRIX|十章|NARRATIVE BEATS|状态追踪|人物状态|关系进展|HEROINE METRICS|'
             + '核心冲突|CORE TABOO|五卷|VOLUME ROADMAP|角色推进|攻略顺序|HAREM ROADMAP|目标锚点|终极征服|宏观目标|MACRO GOALS|宏观禁忌|注意事项|写作底线',
         );
@@ -513,38 +513,111 @@ export function parsePlotOutlineSections(rawContent, meta = {}) {
     }).filter(item => item.chapterHeader || item.mustBeats || item.gmHidden || item.content);
 }
 
+function normalizeBookName(name) {
+    return String(name ?? '')
+        .normalize('NFC')
+        .replace(/[\/\\?<>:*|"\u0000-\u001f\u0080-\u009f]/g, '')
+        .replace(/\s+/g, ' ')
+        .replace(/[. ]+$/, '')
+        .trim()
+        .toLowerCase();
+}
+
+function safeBookName(name) {
+    return String(name ?? '').replace(/[《》]/g, '').replace(/\s+/g, ' ').trim();
+}
+
+async function listExistingWorldbookNames(ctx, helper) {
+    const names = new Set();
+    const add = value => {
+        const list = Array.isArray(value) ? value : (value && typeof value === 'object' ? Object.values(value) : []);
+        for (const item of list) {
+            const n = typeof item === 'string' ? item : (item?.name || item?.file_id || item?.id);
+            if (typeof n === 'string' && n) names.add(n);
+        }
+    };
+    const sources = [helper, ctx, ...getWindowCandidates()].filter((src, i, arr) => src && arr.indexOf(src) === i);
+    for (const src of sources) {
+        for (const fn of ['getWorldbookNames', 'getLorebooks', 'getWorldInfoNames']) {
+            if (typeof src[fn] === 'function') {
+                try { add(await src[fn]()); } catch { /* ignore individual source errors */ }
+            }
+        }
+        try { add(src.world_names); } catch { /* ignore */ }
+    }
+    return [...names];
+}
+
+async function resolvePlotGuideBookName(wanted, ctx, helper) {
+    const names = await listExistingWorldbookNames(ctx, helper);
+    if (!names.length) return null;
+    if (names.includes(wanted)) return wanted;
+    const target = normalizeBookName(wanted);
+    const hit = names.find(n => normalizeBookName(n) === target);
+    if (hit) return hit;
+    const safeTarget = normalizeBookName(safeBookName(wanted));
+    if (safeTarget && safeTarget !== target) {
+        const safeHit = names.find(n => normalizeBookName(n) === safeTarget);
+        if (safeHit) return safeHit;
+    }
+    return null;
+}
+
+async function readBookEntriesWithFallback(bookName, ctx, helper) {
+    if (helper && typeof helper.getLorebookEntries === 'function') {
+        try {
+            const data = await helper.getLorebookEntries(bookName);
+            if (Array.isArray(data)) return data;
+        } catch { /* fall back to native loadWorldInfo */ }
+    }
+    if (typeof ctx?.loadWorldInfo === 'function') {
+        try {
+            const data = await ctx.loadWorldInfo(bookName);
+            if (data) return Array.isArray(data) ? data : Object.values(data.entries || {});
+        } catch { /* ignore */ }
+    }
+    return null;
+}
+
 async function readFallbackActivePlotGuides(ctx) {
     const name2 = typeof ctx?.name2 === 'string' ? ctx.name2.trim() : '';
     if (!name2) return [];
-    const bookName = `${name2}-剧情指导`;
+    const wantedBookName = `${name2}-剧情指导`;
     const helper = getTavernHelper();
-    const loader = helper
-        ? () => helper.getLorebookEntries(bookName)
-        : (typeof ctx?.loadWorldInfo === 'function' ? () => ctx.loadWorldInfo(bookName) : null);
-    if (!loader) return [];
+    if (!helper && typeof ctx?.loadWorldInfo !== 'function') return [];
 
     let timer;
     try {
-        const data = await Promise.race([
-            Promise.resolve().then(loader).catch(() => null),
-            new Promise(resolve => { timer = setTimeout(() => resolve(null), PLOT_GUIDE_TIMEOUT_MS); }),
+        const result = await Promise.race([
+            (async () => {
+                let bookName = wantedBookName;
+                let list = await readBookEntriesWithFallback(bookName, ctx, helper);
+                if (!list) {
+                    const resolved = await resolvePlotGuideBookName(wantedBookName, ctx, helper);
+                    if (resolved && resolved !== bookName) {
+                        bookName = resolved;
+                        list = await readBookEntriesWithFallback(bookName, ctx, helper);
+                    }
+                }
+                if (!Array.isArray(list)) return [];
+                const enabled = list
+                    .filter(entry => entry && entry.disable !== true && entry.enabled !== false
+                        && typeof entry.comment === 'string' && PLOT_GUIDE_COMMENT_RE.test(entry.comment.trim())
+                        && typeof entry.content === 'string' && entry.content.trim())
+                    .sort((a, b) => entryNumber(a.comment.trim()) - entryNumber(b.comment.trim()));
+                if (!enabled.length) return [];
+                const guides = [];
+                for (const item of enabled) {
+                    guides.push(...parsePlotOutlineSections(item.content, {
+                        bookName,
+                        comment: item.comment.trim(),
+                    }));
+                }
+                return guides;
+            })(),
+            new Promise(resolve => { timer = setTimeout(() => resolve([]), PLOT_GUIDE_TIMEOUT_MS); }),
         ]);
-        if (!data) return [];
-        const list = Array.isArray(data) ? data : Object.values(data.entries || {});
-        const enabled = list
-            .filter(entry => entry && entry.disable !== true && entry.enabled !== false
-                && typeof entry.comment === 'string' && PLOT_GUIDE_COMMENT_RE.test(entry.comment.trim())
-                && typeof entry.content === 'string' && entry.content.trim())
-            .sort((a, b) => entryNumber(a.comment.trim()) - entryNumber(b.comment.trim()));
-        if (!enabled.length) return [];
-        const guides = [];
-        for (const item of enabled) {
-            guides.push(...parsePlotOutlineSections(item.content, {
-                bookName,
-                comment: item.comment.trim(),
-            }));
-        }
-        return guides;
+        return Array.isArray(result) ? result : [];
     } catch {
         return [];
     } finally {
@@ -725,7 +798,7 @@ export async function buildOracleLoreFeedback(ctx, { draftText = '', fateDirecto
     if (fdCue) {
         beatLines.push(`- 本轮行动与事件判定结果（重写时请沿用与初稿一致的判定结果与事件走向，不要重新改判）：\n${fdCue}`);
     }
-    beatLines.push('- 衔接要求：以上大纲安排与剧情引导属于本轮已经确定的故事方向。初稿中符合当前阶段安排的情节推进应当保留，并写得更加自然可信，不要把它们误当成“刻意排练”而删掉或改往别的方向；如果初稿偏离了当前阶段的大纲安排，请在重写时自然拉回。保留初稿中自然鲜活的生活细节，不要在重写时凭空开启无关的新支线。');
+    beatLines.push('- 衔接与舒缓节奏要求：以上大纲安排与剧情引导属于本轮已经确定的故事方向。重写时请保持舒缓、低密度的推进节奏，贴合当前作品与原作作者的风格自然展开本阶段安排的中间情节与互动空间，不要匆忙跨时间跳过中间情节或提前赶向后续阶段；初稿中符合当前阶段安排的情节推进应当保留并写得更自然可信，若初稿偏离了当前阶段安排则自然拉回，同时不要凭空开启无关的新支线。');
     sections.push(`1. 【遵循当前大纲安排，不要另起无关支线】\n${beatLines.join('\n')}`);
 
     // 2. Character consistency, knowledge limits & player-character autonomy

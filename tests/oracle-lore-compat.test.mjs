@@ -887,3 +887,65 @@ test('buildOracleLoreFeedback ignores canon timeline/style/progress when this ca
     assert.match(on, /某名作/);
     assert.match(on, /名作里的某人在第十章前必须存活/);
 });
+
+test('buildOracleLoreFeedback fallback resolves safe-named (《》-stripped) plot guide books and falls back to ctx.loadWorldInfo when Helper throws', async t => {
+    t.after(() => cleanupGlobals());
+    cleanupGlobals();
+
+    const charName = '《樱花庄》  沙盒:4.0';
+    const safeBookName = '樱花庄 沙盒4.0-剧情指导';
+    const ctx = resetMockStHost({ name2: charName });
+    ctx.loadWorldInfo = async name => {
+        if (name !== safeBookName) return null;
+        return {
+            entries: {
+                1: {
+                    uid: 1,
+                    comment: '剧情指导2',
+                    disable: false,
+                    content: '<plot_outline>\n## 📍 当前章节\n章节名: 安全书名回读测试\n## 🎯 必须触发事件（MUST）\n| M1 | 午后茶会 | 核对安全书名回退 | 无 | 成功 |\n</plot_outline>',
+                },
+            },
+        };
+    };
+    globalThis.TavernHelper = {
+        getWorldbookNames: () => ['其他世界书', safeBookName],
+        getLorebookEntries: async name => {
+            throw new Error(`未能找到世界书 '${name}'`);
+        },
+    };
+
+    const composed = await buildOracleLoreFeedback(ctx, { draftText: '初稿', feedbackText: '请重写' });
+    assert.match(composed, /安全书名回读测试/);
+    assert.match(composed, /核对安全书名回退/);
+});
+
+test('buildOracleLoreFeedback extracts 中间可发生的情节与过渡推进 and instructs relaxed low-density pacing', async t => {
+    t.after(() => cleanupGlobals());
+    cleanupGlobals();
+
+    const ctx = resetMockStHost({ name2: '雪之下雪乃' });
+    globalThis.StoryOracleOutlineAPI = {
+        version: 1,
+        getActivePlotGuides: () => [
+            {
+                bookName: '雪之下雪乃-剧情指导',
+                comment: '剧情指导2',
+                tagName: 'plot_outline',
+                content: `<plot_outline>
+## 📍 当前章节
+章节名: 过渡章节
+## 🌱 中间可发生的情节与过渡推进
+• 过渡情节1: 按原作风格自由推进的衔接场景与互动空间
+</plot_outline>`,
+            },
+        ],
+    };
+
+    const composed = await buildOracleLoreFeedback(ctx, { draftText: '初稿', feedbackText: '请重写' });
+    assert.match(composed, /中间可发生的情节与过渡推进/);
+    assert.match(composed, /按原作风格自由推进的衔接场景与互动空间/);
+    assert.match(composed, /舒缓、低密度的推进节奏/);
+    assert.match(composed, /自然展开本阶段安排的中间情节与互动空间/);
+    assert.match(composed, /不要匆忙跨时间跳过中间情节/);
+});
