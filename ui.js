@@ -212,8 +212,8 @@ function createFloatingMenu() {
 
     document.addEventListener('pointerdown', handlePointerDown, true);
     document.addEventListener('keydown', handleKeyDown, true);
-    window.addEventListener('resize', handleViewportChange);
-    document.addEventListener('scroll', handleViewportChange, true);
+    window.addEventListener('resize', handleViewportChange, { passive: true });
+    document.addEventListener('scroll', handleViewportChange, { capture: true, passive: true });
 
     return {
         open,
@@ -226,24 +226,60 @@ function createFloatingMenu() {
             document.removeEventListener('pointerdown', handlePointerDown, true);
             document.removeEventListener('keydown', handleKeyDown, true);
             window.removeEventListener('resize', handleViewportChange);
-            document.removeEventListener('scroll', handleViewportChange, true);
+            document.removeEventListener('scroll', handleViewportChange, { capture: true });
         },
     };
 }
 
+const dropdownCache = new WeakMap();
+
+function setDropdownItems(btn, items, value) {
+    const prev = dropdownCache.get(btn);
+    let same = Boolean(prev && prev.value === value && prev.items.length === items.length);
+    if (same) {
+        for (let i = 0; i < items.length; i++) {
+            const a = prev.items[i];
+            const b = items[i];
+            if (a.value !== b.value || a.label !== b.label || a.tag !== b.tag || a.sub !== b.sub || Boolean(a.disabled) !== Boolean(b.disabled)) {
+                same = false;
+                break;
+            }
+        }
+    }
+    if (!same) {
+        const snapshot = items.map(item => ({
+            value: item.value,
+            label: item.label,
+            tag: item.tag,
+            sub: item.sub,
+            disabled: Boolean(item.disabled),
+        }));
+        dropdownCache.set(btn, { value, items: snapshot });
+        btn.dataset.items = JSON.stringify(items);
+        btn.dataset.value = value;
+    }
+}
+
 function setDropdownButton(btn, items, value) {
     const matched = items.find(i => i.value === value) ?? items[0];
-    btn.querySelector('[data-btn-label]').textContent = matched?.label || '';
+    const nextLabel = matched?.label || '';
+    const labelEl = btn.querySelector('[data-btn-label]');
+    if (labelEl.textContent !== nextLabel) labelEl.textContent = nextLabel;
     const tagEl = btn.querySelector('[data-btn-tag]');
     const tag = matched?.tag || '';
-    tagEl.hidden = !tag;
-    tagEl.textContent = tag;
-    btn.dataset.items = JSON.stringify(items);
-    btn.dataset.value = value;
+    if (tagEl.hidden !== !tag) tagEl.hidden = !tag;
+    if (tagEl.textContent !== tag) tagEl.textContent = tag;
+    setDropdownItems(btn, items, value);
 }
 
 export function createRewriteUI({ getSettings, getView, onVersions, getRouting, onRoute, onRefreshModels, onMainProfile, onMainModel, onRefreshMainModels, onAuto, onQuickChange, onLibraryChange, onRewrite, onJump, onMutation }) {
     let settingsLauncher, settingsEntry, bar, dialog, observer, chatResizeObserver, frame, poll, clock, shown, wasBusy = false;
+    let lastRowScale = -1;
+    let visibilityTimers = [];
+    const clearVisibilityTimers = () => {
+        for (const t of visibilityTimers) clearTimeout(t);
+        visibilityTimers = [];
+    };
     const ensureBarVisible = (forceBottom = false) => {
         if (!bar?.isConnected || bar.hidden) return;
         const chat = document.getElementById('chat');
@@ -264,7 +300,11 @@ export function createRewriteUI({ getSettings, getView, onVersions, getRouting, 
         const style = getComputedStyle(bar);
         const available = bar.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
         if (available > 0 && row.offsetWidth > 0) {
-            row.style.setProperty('--rewrite-row-scale', Math.min(1, available / row.offsetWidth));
+            const nextScale = Math.min(1, available / row.offsetWidth);
+            if (lastRowScale < 0 || Math.abs(nextScale - lastRowScale) >= 0.005) {
+                lastRowScale = nextScale;
+                row.style.setProperty('--rewrite-row-scale', nextScale);
+            }
         }
         requestAnimationFrame(() => ensureBarVisible(Boolean(shown?.busy)));
     });
@@ -451,18 +491,20 @@ export function createRewriteUI({ getSettings, getView, onVersions, getRouting, 
         const route = getRouting();
         const busy = getView().busy;
         library.sync();
+        const presetNames = forms.size > 0
+            ? Array.from(document.querySelectorAll('#settings_preset_openai option'), option => option.text)
+            : [];
         for (const root of forms) {
             const seq = root.dataset.formId;
             root.querySelector('[data-auto]').checked = settings.auto;
 
-            const names = Array.from(document.querySelectorAll('#settings_preset_openai option'), option => option.text);
             for (const btn of root.querySelectorAll('[data-round-preset]')) {
                 const selected = settings[btn.dataset.roundPreset] || '';
-                const entries = [{ value: '', label: '跟随酒馆当前预设' }, ...names.map(name => ({ value: name, label: name }))];
-                if (selected && !names.includes(selected)) entries.push({ value: selected, label: selected, tag: '已删除' });
+                const entries = [{ value: '', label: '跟随酒馆当前预设' }, ...presetNames.map(name => ({ value: name, label: name }))];
+                if (selected && !presetNames.includes(selected)) entries.push({ value: selected, label: selected, tag: '已删除' });
                 setDropdownButton(btn, entries, selected);
                 btn.title = selected || '跟随酒馆当前预设';
-                btn.disabled = busy || !names.length;
+                btn.disabled = busy || !presetNames.length;
             }
 
             // Main API group
@@ -488,8 +530,7 @@ export function createRewriteUI({ getSettings, getView, onVersions, getRouting, 
             if (mainLoading) mainModelItems.push({ value: '__auto_rewrite_loading__', label: '正在读取此 API 的模型…', disabled: true });
             else if (!route.mainCatalogLoaded && root.dataset.mainModelsMessage) mainModelItems.push({ value: '__auto_rewrite_status__', label: root.dataset.mainModelsMessage, disabled: true });
             else if (!mainModelItems.length && route.mainCanFetch) mainModelItems.push({ value: '__auto_rewrite_empty__', label: '打开后自动读取模型列表', disabled: true });
-            mainPicker.dataset.items = JSON.stringify(mainModelItems);
-            mainPicker.dataset.value = route.mainModel;
+            setDropdownItems(mainPicker, mainModelItems, route.mainModel);
             mainPicker.hidden = mainModelItems.length === 0;
             mainPicker.disabled = busy || !route.mainCanModel || mainModelItems.length === 0;
             if (menu.isOpenFor(mainProfileBtn) && mainProfileBtn.disabled) menu.close();
@@ -529,8 +570,7 @@ export function createRewriteUI({ getSettings, getView, onVersions, getRouting, 
                 : [];
             if (rewriteLoading) rewriteModelItems.push({ value: '__auto_rewrite_loading__', label: '正在读取此 API 的模型…', disabled: true });
             else if (!route.catalogLoaded && root.dataset.modelsMessage) rewriteModelItems.push({ value: '__auto_rewrite_status__', label: root.dataset.modelsMessage, disabled: true });
-            rewritePicker.dataset.items = JSON.stringify(rewriteModelItems);
-            rewritePicker.dataset.value = settings.model;
+            setDropdownItems(rewritePicker, rewriteModelItems, settings.model);
             rewritePicker.hidden = rewriteModelItems.length === 0;
             rewritePicker.disabled = busy || !route.supported || rewriteModelItems.length === 0;
             if (menu.isOpenFor(profileBtn) && profileBtn.disabled) menu.close();
@@ -692,10 +732,9 @@ export function createRewriteUI({ getSettings, getView, onVersions, getRouting, 
         const enteredBusy = view.busy && !wasBusy;
         wasBusy = view.busy;
         if (enteredBusy || mountedNewHost) {
+            clearVisibilityTimers();
             requestAnimationFrame(() => ensureBarVisible(true));
-            setTimeout(() => ensureBarVisible(true), 120);
-            setTimeout(() => ensureBarVisible(true), 320);
-            setTimeout(() => ensureBarVisible(true), 600);
+            visibilityTimers = [120, 320, 600].map(ms => setTimeout(() => ensureBarVisible(true), ms));
         } else if (view.busy) {
             requestAnimationFrame(() => ensureBarVisible(false));
         }
@@ -839,6 +878,7 @@ export function createRewriteUI({ getSettings, getView, onVersions, getRouting, 
         chatResizeObserver?.disconnect();
         toolbarObserver.disconnect();
         if (frame) cancelAnimationFrame(frame);
+        clearVisibilityTimers();
         clearTimeout(poll); clearInterval(clock);
         menu.destroy();
         for (const request of requests.values()) request.abort();

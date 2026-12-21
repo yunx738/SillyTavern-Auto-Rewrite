@@ -766,8 +766,8 @@ details[open] > .auto-rewrite-disclosure::after { transform: rotate(225deg); }
     to { opacity: 1; transform: translateY(0); }
 }
 @keyframes ar-dot-pulse {
-    0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(182,164,248,.55); }
-    50% { transform: scale(1.14); box-shadow: 0 0 0 4px transparent; }
+    0%, 100% { transform: scale(1); opacity: 1; }
+    50% { transform: scale(1.14); opacity: 0.68; }
 }
 @keyframes ar-wiggle {
     0%, 100% { transform: rotate(0); }
@@ -1832,4 +1832,15 @@ button.auto-rewrite-select-btn:not(:disabled):active { transform: scale(.985); }
 .auto-rewrite-preset-field .auto-rewrite-select-btn { min-width: 0; width: 100%; min-height: 38px; }
 @container (max-width: 360px) {
     .auto-rewrite-preset-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+    .auto-rewrite-quick-box,
+    .auto-rewrite-menu,
+    .auto-rewrite-dialog,
+    .auto-rewrite-dialog::backdrop,
+    .auto-rewrite-drag-ghost {
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+    }
 }
