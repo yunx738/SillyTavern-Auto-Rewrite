@@ -254,6 +254,7 @@ let autoRewriteApi;
 let sequence = 0;
 let mvuReadyAt = 0;
 let status = '等待下一次生成';
+let lastComposerBusy = null;
 const subscriptions = [];
 const quickDrafts = new Map();
 
@@ -368,13 +369,13 @@ function syncAcuState() {
     if (!running && !pending) releaseAcuLease(settings(), saveSettings);
 }
 
-function clearPending() {
+function clearPending({ silent = false } = {}) {
     scheduler?.cancel();
     cycle?.notice?.finish(false);
     if (cycle) cycle.notice = null;
     const hadPending = Boolean(pending);
     pending = null;
-    if (hadPending) autoRewriteApi?.notify();
+    if (hadPending && !silent) autoRewriteApi?.notify();
 }
 
 const beginNotice = () => globalThis[Symbol.for('st.generation-notifications.sequence.v1')]?.begin?.() ?? null;
@@ -530,7 +531,7 @@ function drainQueue() {
     cycle.attempted = true;
     const notice = cycle.notice;
     cycle.notice = null;
-    clearPending({ keepAcuLease: true });
+    clearPending({ silent: true });
     void rewrite(attempt, true, notice);
 }
 
@@ -588,8 +589,8 @@ async function rewrite(attempt, automatic = true, notice = null) {
 【本轮即时修改意见（最高优先级）】
 ${quickText}`)
         : baseFeedback;
-    if (!feedback) { notice?.finish(false); setStatus('当前没有生效的修改意见，请启用条目或填写即时意见'); ui?.openLibrary(); return; }
-    if (!matches(attempt, ctx) || !isIdle(ctx, { automatic }) || composerBusy()) { notice?.finish(false); return; }
+    if (!feedback) { notice?.finish(false); autoRewriteApi?.notify(); setStatus('当前没有生效的修改意见，请启用条目或填写即时意见'); ui?.openLibrary(); return; }
+    if (!matches(attempt, ctx) || !isIdle(ctx, { automatic }) || composerBusy()) { notice?.finish(false); autoRewriteApi?.notify(); return; }
     const now = Date.now();
     const firstStarted = Date.parse(attempt.message.gen_started);
     const job = { id: `rewrite-${now.toString(36)}-${Math.random().toString(36).slice(2)}`,
@@ -789,6 +790,9 @@ export function enable() {
             if (!running.generating || !options?.automatic_trigger) { running.cancelled = true; running.timing.finishedAt ??= Date.now(); setStatus('已由其他生成流程接管'); }
             return;
         }
+        // Ignore background quiet/automatic generations (e.g. Story Oracle, LoreCodex, MVU)
+        // when idle so they neither cancel a queued rewrite nor flip cycle.eligible to false.
+        if (type === 'quiet' || Boolean(options?.quiet_prompt) || Boolean(options?.automatic_trigger)) return;
         disposeAcuActivity?.rebind?.();
         clearPending();
         cycle = { id: ++sequence, key: chatKey(), attempted: false,
@@ -875,7 +879,29 @@ export function enable() {
             running.cancelled = true; running.timing.finishedAt ??= Date.now(); showStaging();
         }
     });
-    $(document).on('input.autoRewriteComposer change.autoRewriteComposer', '#send_textarea, #file_form_input', () => ui?.refresh());
+    lastComposerBusy = composerBusy();
+    const $doc = $(document);
+    $doc.on('input.autoRewriteComposer', '#send_textarea', event => {
+        if (event?.originalEvent?.isComposing || event?.isComposing) return;
+        const nextBusy = composerBusy();
+        if (nextBusy === lastComposerBusy) return;
+        lastComposerBusy = nextBusy;
+        ui?.refresh();
+    });
+    $doc.on('compositionend.autoRewriteComposer', '#send_textarea', () => {
+        const nextBusy = composerBusy();
+        if (nextBusy === lastComposerBusy) return;
+        lastComposerBusy = nextBusy;
+        ui?.refresh();
+    });
+    $doc.on('change.autoRewriteComposer', '#send_textarea, #file_form_input', () => {
+        lastComposerBusy = composerBusy();
+        ui?.refresh();
+    });
+    $doc.on('input.autoRewriteComposer', '#file_form_input', () => {
+        lastComposerBusy = composerBusy();
+        ui?.refresh();
+    });
     document.addEventListener('visibilitychange', resumeBackgroundWork);
     window.addEventListener('pageshow', resumeBackgroundWork);
     void recoverInterrupted();
@@ -910,6 +936,7 @@ export function disable() {
     const ctx = getContext();
     for (const [type, handler] of subscriptions.splice(0)) ctx.eventSource.removeListener(type, handler);
     $(document).off('.autoRewriteComposer');
+    lastComposerBusy = null;
     ui?.dispose(); ui = null;
     showStaging();
 }
